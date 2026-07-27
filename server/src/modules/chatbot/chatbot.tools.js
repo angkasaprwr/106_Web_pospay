@@ -6,6 +6,7 @@ const { outstanding } = require('../bills/bill.helper');
 const toolDeclarations = [
   {
     name: 'getMyBills',
+    adminRunnable: false,
     description:
       'Mengambil daftar tagihan milik siswa yang sedang login beserta status dan sisa tagihannya. Gunakan saat siswa bertanya tentang tagihan, SPP, atau pembayaran yang harus dibayar.',
     parameters: {
@@ -21,16 +22,19 @@ const toolDeclarations = [
   },
   {
     name: 'getMyOutstandingTotal',
+    adminRunnable: false,
     description: 'Menghitung total seluruh tunggakan (sisa tagihan yang belum dibayar) milik siswa yang sedang login.',
     parameters: { type: 'object', properties: {} },
   },
   {
     name: 'getPaymentMethods',
+    adminRunnable: true,
     description: 'Mengambil daftar metode/rekening pembayaran resmi sekolah yang aktif (Cash, QRIS Midtrans, Transfer Bank).',
     parameters: { type: 'object', properties: {} },
   },
   {
     name: 'getMyPaymentHistory',
+    adminRunnable: false,
     description: 'Mengambil riwayat pembayaran siswa yang sedang login beserta status (Lunas, Menunggu Verifikasi, Ditolak).',
     parameters: {
       type: 'object',
@@ -42,6 +46,7 @@ const toolDeclarations = [
   },
   {
     name: 'getPaymentStatus',
+    adminRunnable: false,
     description: 'Mengecek status pembayaran terbaru untuk tagihan siswa berdasarkan ID tagihan atau referensi pembayaran.',
     parameters: {
       type: 'object',
@@ -53,6 +58,7 @@ const toolDeclarations = [
   },
   {
     name: 'getSchoolInfo',
+    adminRunnable: true,
     description: 'Mengambil informasi profil sekolah seperti nama, alamat, telepon, dan email.',
     parameters: { type: 'object', properties: {} },
   },

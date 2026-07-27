@@ -3,6 +3,7 @@ const { ApiError } = require('../../core/ApiError');
 const gemini = require('../../services/gemini.service');
 const knowledge = require('./knowledge.service');
 const workingHours = require('./workingHours.service');
+const settingsService = require('../settings/settings.service');
 const { toolDeclarations, executeTool } = require('./chatbot.tools');
 const { logger } = require('../../utils/logger');
 
@@ -13,11 +14,50 @@ function wantsHuman(message) {
   return HANDOVER_KEYWORDS.some((k) => m.includes(k));
 }
 
+async function consolidateSessionsForUser(user) {
+  if (!user?.id) return null;
+  const sessions = await prisma.chatSession.findMany({
+    where: { userId: user.id },
+    orderBy: { updatedAt: 'desc' },
+  });
+  if (!sessions.length) return null;
+  const primary = sessions[0];
+  const duplicates = sessions.slice(1);
+  if (!duplicates.length) return primary;
+
+  for (const duplicate of duplicates) {
+    await prisma.chatMessage.updateMany({
+      where: { sessionId: duplicate.id },
+      data: { sessionId: primary.id },
+    });
+    await prisma.chatSession.delete({ where: { id: duplicate.id } });
+  }
+
+  await prisma.chatSession.update({
+    where: { id: primary.id },
+    data: { updatedAt: new Date() },
+  });
+  return primary;
+}
+
+async function touchSession(sessionId) {
+  return prisma.chatSession.update({
+    where: { id: sessionId },
+    data: { updatedAt: new Date() },
+  });
+}
+
 async function getOrCreateSession(sessionId, user) {
   if (sessionId) {
     const session = await prisma.chatSession.findUnique({ where: { id: sessionId } });
     if (session) return session;
   }
+
+  const existing = await consolidateSessionsForUser(user);
+  if (existing) {
+    return existing;
+  }
+
   return prisma.chatSession.create({
     data: { userId: user?.id || null, status: 'BOT' },
   });
@@ -66,6 +106,13 @@ async function handleMessage({ sessionId, message, user }) {
   await prisma.chatMessage.create({
     data: { sessionId: session.id, role: 'USER', content: message, senderId: user?.id || null },
   });
+  await touchSession(session.id);
+
+  // If the previous thread was closed, reopen it for new student activity.
+  if (session.status === 'CLOSED') {
+    await prisma.chatSession.update({ where: { id: session.id }, data: { status: 'BOT' } });
+    session.status = 'BOT';
+  }
 
   // Already handled by treasurer — only persist the student message.
   if (session.status === 'HUMAN') {
@@ -82,7 +129,8 @@ async function handleMessage({ sessionId, message, user }) {
 
   if (wantsHuman(message)) {
     const open = await workingHours.isWithinWorkingHours();
-    if (open) {
+    const sourceOverride = await settingsService.getSetting('chatbot.sourceOverride', 'AUTO');
+    if (sourceOverride === 'ADMIN' || (sourceOverride === 'AUTO' && open)) {
       await prisma.chatSession.update({ where: { id: session.id }, data: { status: 'WAITING_HUMAN' } });
       const reply =
         'Baik, saya akan menghubungkan Anda dengan bendahara. Mohon tunggu sebentar, petugas kami sedang dalam jam kerja dan akan segera membalas. Anda juga dapat tetap menuliskan pertanyaan Anda di sini.';
@@ -98,13 +146,19 @@ async function handleMessage({ sessionId, message, user }) {
   }
 
   const withinHours = await workingHours.isWithinWorkingHours();
+  const sourceOverride = await settingsService.getSetting('chatbot.sourceOverride', 'AUTO');
+  const forceAssistant = sourceOverride === 'ASSISTANT';
+  const forceAdmin = sourceOverride === 'ADMIN';
 
-  // Saat jam operasional aktif: antrekan ke bendahara, tanpa balasan AI otomatis.
-  if (withinHours) {
+  if (forceAdmin || (sourceOverride === 'AUTO' && withinHours)) {
     if (session.status === 'BOT') {
       await prisma.chatSession.update({ where: { id: session.id }, data: { status: 'WAITING_HUMAN' } });
     }
     return { sessionId: session.id, status: 'WAITING_HUMAN', message: null, awaitingHumanReply: true };
+  }
+
+  if (session.status === 'WAITING_HUMAN') {
+    await prisma.chatSession.update({ where: { id: session.id }, data: { status: 'BOT' } });
   }
 
   // Di luar jam operasional: Assistant (AI) aktif otomatis.
@@ -149,18 +203,22 @@ async function handleMessage({ sessionId, message, user }) {
 }
 
 async function saveAssistant(sessionId, content, metadata = null) {
-  return prisma.chatMessage.create({
+  const message = await prisma.chatMessage.create({
     data: { sessionId, role: 'ASSISTANT', content, metadata: metadata || undefined },
   });
+  await touchSession(sessionId);
+  return message;
 }
 
 async function agentReply({ sessionId, message, agent }) {
   const session = await prisma.chatSession.findUnique({ where: { id: sessionId } });
   if (!session) throw ApiError.notFound('Sesi chat tidak ditemukan');
   await prisma.chatSession.update({ where: { id: sessionId }, data: { status: 'HUMAN' } });
-  return prisma.chatMessage.create({
+  const msg = await prisma.chatMessage.create({
     data: { sessionId, role: 'HUMAN', content: message, senderId: agent.id },
   });
+  await touchSession(sessionId);
+  return msg;
 }
 
 async function getSessionMessages(sessionId) {

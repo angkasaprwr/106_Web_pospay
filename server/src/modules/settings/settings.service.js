@@ -73,12 +73,15 @@ async function listUsers(query = {}) {
 }
 
 async function createUser(input, actorId, req) {
-  const existing = await prisma.user.findUnique({ where: { username: input.username } });
+  const normalizedUsername = String(input.username || '').trim();
+  const existing = await prisma.user.findFirst({
+    where: { username: { equals: normalizedUsername, mode: 'insensitive' } },
+  });
   if (existing) throw ApiError.conflict('Username sudah digunakan');
   const hashed = await bcrypt.hash(input.password, 10);
   const user = await prisma.user.create({
     data: {
-      username: input.username,
+      username: normalizedUsername,
       password: hashed,
       fullName: input.fullName,
       email: input.email || null,

@@ -117,11 +117,12 @@ function verifySignature({ order_id: orderId, status_code: statusCode, gross_amo
 
 function extractQrisData(chargeResponse) {
   const actions = Array.isArray(chargeResponse.actions) ? chargeResponse.actions : [];
-  const qrAction =
-    actions.find((a) => /generate-qr-code-v2/i.test(String(a.name || '')))
+  const qrActionV2 = actions.find((a) => /generate-qr-code-v2/i.test(String(a.name || '')));
+  const qrActionV1 = actions.find((a) => /generate-qr-code$/i.test(String(a.name || '')))
     || actions.find((a) => /generate-qr-code|qr-code|qr/i.test(String(a.name || '')))
     || actions.find((a) => /qr/i.test(String(a.url || '')))
     || actions[0];
+  const qrAction = qrActionV2 || qrActionV1;
   const qrUrl = qrAction?.url || chargeResponse.qr_url || null;
   const qrString = chargeResponse.qr_string || chargeResponse.qrString || null;
 
@@ -131,6 +132,9 @@ function extractQrisData(chargeResponse) {
     grossAmount: chargeResponse.gross_amount,
     qrString,
     qrUrl,
+    qrImageUrl: qrUrl,
+    qrImageUrlV1: qrActionV1?.url || null,
+    qrImageUrlV2: qrActionV2?.url || null,
     acquirer: chargeResponse.acquirer || null,
     expiryTime: chargeResponse.expiry_time ? new Date(chargeResponse.expiry_time) : new Date(Date.now() + 15 * 60 * 1000),
     midtransStatus: chargeResponse.transaction_status || 'pending',
@@ -497,6 +501,42 @@ function isSettlementStatus(transactionStatus) {
   return ['settlement', 'capture'].includes(String(transactionStatus || '').toLowerCase());
 }
 
+/**
+ * Get transaction status from Midtrans Status API (v2)
+ * Returns the parsed JSON response from Midtrans.
+ */
+async function getTransactionStatus(method, orderId) {
+  const keys = resolveKeys(method);
+  if (!hasValidMidtransKeys(keys)) {
+    throw ApiError.badRequest('Midtrans keys belum dikonfigurasi untuk memanggil Status API');
+  }
+  const host = keys.isProduction ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com';
+  const url = `${host}/v2/${encodeURIComponent(String(orderId || ''))}/status`;
+  const auth = Buffer.from(`${keys.serverKey}:`).toString('base64');
+  try {
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Basic ${auth}`,
+      },
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let detail = text;
+      try { detail = JSON.parse(text); } catch (e) { /* ignore */ }
+      throw ApiError.badRequest(`Midtrans Status API responded ${res.status}: ${JSON.stringify(detail)}`);
+    }
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      return { raw: text };
+    }
+  } catch (e) {
+    logger.error('Midtrans Status API call failed', { orderId, err: e.message });
+    throw e;
+  }
+}
+
 module.exports = {
   chargeQris,
   chargeBankTransfer,
@@ -509,6 +549,7 @@ module.exports = {
   isSandboxKeyPair,
   assertSandboxConfigured,
   isSettlementStatus,
+  getTransactionStatus,
   DEFAULT_SNAP_ENABLED_PAYMENTS,
   QRIS_INTEROP_CHANNELS,
   QRIS_EXPIRY_HOURS,

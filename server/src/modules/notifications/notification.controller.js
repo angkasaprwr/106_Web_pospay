@@ -2,8 +2,9 @@ const { asyncHandler } = require('../../core/asyncHandler');
 const { ok } = require('../../core/ApiResponse');
 const service = require('./notification.service');
 
-const list = asyncHandler(async (req, res) => {
-  const result = await service.listForUser(req.user.id, {
+const list = asyncHandler(async (req, res) => {  res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');  const result = await service.listForUser(req.user.id, {
     page: parseInt(req.query.page || '1', 10),
     limit: parseInt(req.query.limit || '20', 10),
   });

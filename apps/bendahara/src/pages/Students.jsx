@@ -8,6 +8,7 @@ import ClassManagementSection from './ClassManagementSection';
 import { deleteOnce } from '../lib/deleteOnce';
 
 const emptyForm = {
+  id: '',
   nis: '',
   nisn: '',
   fullName: '',
@@ -66,69 +67,24 @@ function StudentsPagination({ meta, limit, onPage, onLimit }) {
 
   return (
     <div className="flex flex-col items-center justify-between gap-4 border-t border-slate-100 px-4 py-4 text-sm text-slate-500 sm:flex-row">
-      <p>
-        Menampilkan {start} - {end} dari {total} data
-      </p>
+      <p>Menampilkan {start} - {end} dari {total} data</p>
       <div className="flex items-center gap-1">
-        <button
-          type="button"
-          disabled={page <= 1}
-          onClick={() => onPage(page - 1)}
-          className="rounded-lg border border-slate-200 px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-          aria-label="Halaman sebelumnya"
-        >
-          ‹
-        </button>
+        <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className="rounded-lg border border-slate-200 px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40">‹</button>
         {startPage > 1 && (
-          <>
-            <button type="button" onClick={() => onPage(1)} className="rounded-lg px-2.5 py-1.5 hover:bg-slate-50">
-              1
-            </button>
-            {startPage > 2 && <span className="px-1">…</span>}
-          </>
+          <><button type="button" onClick={() => onPage(1)} className="rounded-lg px-2.5 py-1.5 hover:bg-slate-50">1</button>{startPage > 2 && <span className="px-1">…</span>}</>
         )}
         {pages.map((p) => (
-          <button
-            key={p}
-            type="button"
-            onClick={() => onPage(p)}
-            className={`min-w-[32px] rounded-lg px-2.5 py-1.5 font-medium ${
-              p === page ? 'bg-pospay text-white' : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            {p}
-          </button>
+          <button key={p} type="button" onClick={() => onPage(p)} className={`min-w-[32px] rounded-lg px-2.5 py-1.5 font-medium ${p === page ? 'bg-pospay text-white' : 'text-slate-600 hover:bg-slate-50'}`}>{p}</button>
         ))}
         {endPage < totalPages && (
-          <>
-            {endPage < totalPages - 1 && <span className="px-1">…</span>}
-            <button type="button" onClick={() => onPage(totalPages)} className="rounded-lg px-2.5 py-1.5 hover:bg-slate-50">
-              {totalPages}
-            </button>
-          </>
+          <>{endPage < totalPages - 1 && <span className="px-1">…</span>}<button type="button" onClick={() => onPage(totalPages)} className="rounded-lg px-2.5 py-1.5 hover:bg-slate-50">{totalPages}</button></>
         )}
-        <button
-          type="button"
-          disabled={page >= totalPages}
-          onClick={() => onPage(page + 1)}
-          className="rounded-lg border border-slate-200 px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-          aria-label="Halaman berikutnya"
-        >
-          ›
-        </button>
+        <button type="button" disabled={page >= totalPages} onClick={() => onPage(page + 1)} className="rounded-lg border border-slate-200 px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40">›</button>
       </div>
       <div className="flex items-center gap-2 text-sm text-slate-600">
         <span>Tampilkan</span>
-        <select
-          value={limit}
-          onChange={(e) => onLimit(Number(e.target.value))}
-          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-pospay"
-        >
-          {[10, 20, 50, 100].map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
+        <select value={limit} onChange={(e) => onLimit(Number(e.target.value))} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-pospay">
+          {[10, 20, 50, 100].map((n) => (<option key={n} value={n}>{n}</option>))}
         </select>
         <span>data</span>
       </div>
@@ -139,6 +95,8 @@ function StudentsPagination({ meta, limit, onPage, onLimit }) {
 export default function Students() {
   const toast = useToast();
   const fileRef = useRef(null);
+  const originalNisnRef = useRef('');
+  
   const [items, setItems] = useState([]);
   const [meta, setMeta] = useState(null);
   const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0 });
@@ -149,8 +107,11 @@ export default function Students() {
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState({});
   const [confirm, setConfirm] = useState(null);
-  const [resetTarget, setResetTarget] = useState(null);
+
+  const [isSearchingNisn, setIsSearchingNisn] = useState(false);
+  const [nisnMessage, setNisnMessage] = useState('');
 
   const loadStats = useCallback(async () => {
     try {
@@ -188,16 +149,10 @@ export default function Students() {
     } finally {
       setLoading(false);
     }
-  }, [filters]); // eslint-disable-line
+  }, [filters]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  useEffect(() => {
-    loadStats();
-  }, [loadStats]);
-
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadStats(); }, [loadStats]);
   useEffect(() => {
     api.get('/masterdata/classes').then(({ data }) => setClasses(data.data)).catch(() => {});
   }, []);
@@ -207,29 +162,133 @@ export default function Students() {
     else api.get('/masterdata/classes').then(({ data }) => setClasses(data.data)).catch(() => {});
   }, []);
 
-  const openCreate = () => {
-    setModal({ mode: 'create' });
+  const openCreate = () => { setModal({ mode: 'create' }); };
+
+  // 1. Perbaikan Navigasi Icon Edit (Fetch 1 Kali Tanpa Modal Kosong)
+  const openEdit = async (s) => {
+    if (saving) return;
+    setSaving(true); // Kunci sesaat agar tidak double klik
+    try {
+      // Mengambil data terbaru dari server, ignore cache
+      const { data } = await api.get(`/students/${s.id}?t=${new Date().getTime()}`);
+      const freshData = data?.data || s;
+      
+      setForm({
+        id: freshData.id,
+        nis: freshData.nis || '',
+        nisn: freshData.nisn || '',
+        fullName: freshData.fullName || '',
+        gender: freshData.gender || '',
+        classId: freshData.classId || '',
+        parentName: freshData.parentName || '',
+        parentPhone: freshData.parentPhone || '',
+        phone: freshData.phone || '',
+        address: freshData.address || '',
+      });
+      
+      originalNisnRef.current = freshData.nisn || '';
+      setErrors({});
+      setNisnMessage('');
+      setModal({ mode: 'edit' });
+    } catch (error) {
+      toast.error("Gagal mengambil data terbaru siswa dari database.");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const openEdit = (s) => {
-    setForm({ ...emptyForm, ...s, classId: s.classId || '' });
-    setModal({ mode: 'edit', data: s });
+  // 2. Auto Fill NISN (Menggunakan Debounce Effect)
+  useEffect(() => {
+    if (modal?.mode !== 'edit') return;
+
+    const currentNisn = form.nisn?.trim();
+    if (currentNisn && currentNisn.length >= 10 && currentNisn !== originalNisnRef.current) {
+      const delaySearch = setTimeout(async () => {
+        setIsSearchingNisn(true);
+        setNisnMessage('');
+        try {
+          const res = await api.get(`/students/lookup/nisn?nisn=${currentNisn}`);
+          if (res.data?.data) {
+            const found = res.data.data;
+            setForm(prev => ({
+              ...prev,
+              fullName: found.fullName || prev.fullName,
+              gender: found.gender || prev.gender,
+              parentName: found.parentName || prev.parentName,
+              address: found.address || prev.address,
+              birthDate: found.birthDate ? String(found.birthDate).slice(0, 10) : prev.birthDate,
+            }));
+            setNisnMessage('Data ditemukan. Form diisi otomatis.');
+          } else {
+            setNisnMessage('Data berdasarkan NISN tidak ditemukan.');
+          }
+        } catch (err) {
+          setNisnMessage('Data berdasarkan NISN tidak ditemukan pada sistem.');
+        } finally {
+          setIsSearchingNisn(false);
+          originalNisnRef.current = currentNisn; // Update referensi agar tidak berulang
+        }
+      }, 800);
+
+      return () => clearTimeout(delaySearch);
+    }
+  }, [form.nisn, modal?.mode]);
+
+  // 3. Validasi Form
+  const validateForm = () => {
+    const nextErrors = {};
+    if (!form.nis?.trim()) nextErrors.nis = 'NIS wajib diisi.';
+    if (!form.fullName?.trim()) nextErrors.fullName = 'Nama lengkap wajib diisi.';
+    if (!form.gender) nextErrors.gender = 'Jenis kelamin wajib dipilih.';
+    if (!form.classId) nextErrors.classId = 'Kelas wajib dipilih.';
+    if (form.nisn && !/^[0-9]{10}$/.test(form.nisn.trim())) {
+      nextErrors.nisn = 'NISN harus berupa 10 digit angka.';
+    }
+    return nextErrors;
   };
 
+  // 4. Tombol Simpan (Cegah Multiple Submit & Transaksi Backend 1 Kali)
   const save = async (e) => {
     e.preventDefault();
-    if (modal?.mode !== 'edit') return;
+    if (modal?.mode !== 'edit' || saving) return;
+    
+    const nextErrors = validateForm();
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+    
     setSaving(true);
+    setErrors({});
+    
     try {
-      const payload = { ...form };
-      delete payload.createAccount;
-      await api.patch(`/students/${modal.data.id}`, payload);
-      toast.success('Siswa diperbarui');
+      const payload = {
+        nis: form.nis.trim(),
+        nisn: form.nisn?.trim() || null,
+        fullName: form.fullName.trim(),
+        gender: form.gender || null,
+        classId: form.classId || null,
+        phone: form.phone?.trim() || null,
+        parentName: form.parentName?.trim() || null,
+        parentPhone: form.parentPhone?.trim() || null,
+        address: form.address?.trim() || null,
+      };
+
+      await api.patch(`/students/${form.id}`, payload);
+      
+      toast.success('Data siswa berhasil diperbarui.');
       setModal(null);
+      
+      // 5. Update UI Sinkronisasi (Invalidasi cache data tabel)
       load();
       loadStats();
     } catch (err) {
-      toast.error(apiError(err));
+      if (err.response?.status === 409) {
+        toast.error("Gagal: NIS sudah digunakan.");
+        setErrors({ nis: "NIS ini sudah terdaftar." });
+      } else {
+        toast.error(apiError(err) || "Gagal menyimpan data.");
+      }
     } finally {
       setSaving(false);
     }
@@ -246,19 +305,6 @@ export default function Students() {
       setConfirm(null);
       load();
       loadStats();
-    } catch (e) {
-      toast.error(apiError(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const resetPassword = async () => {
-    setSaving(true);
-    try {
-      const { data } = await api.post(`/students/${resetTarget.id}/reset-password`, {});
-      toast.success(`Password direset ke: ${data.data.password}`);
-      setResetTarget(null);
     } catch (e) {
       toast.error(apiError(e));
     } finally {
@@ -290,22 +336,14 @@ export default function Students() {
         if (!nis || !fullName) continue;
         const cls = classes.find((c) => c.name === className);
         await api.post('/students', {
-          nis,
-          nisn: nisn || '',
-          fullName,
-          classId: cls?.id || '',
-          gender: gender || undefined,
-          parentName: parentName || '',
-          parentPhone: parentPhone || '',
-          address: address || '',
-          password: nis.length >= 6 ? nis : `${nis}123456`.slice(0, 12),
-          createAccount: true,
+          nis, nisn: nisn || '', fullName, classId: cls?.id || '', gender: gender || undefined,
+          parentName: parentName || '', parentPhone: parentPhone || '', address: address || '',
+          password: nis.length >= 6 ? nis : `${nis}123456`.slice(0, 12), createAccount: true,
         });
         ok += 1;
       }
       toast.success(`${ok} siswa berhasil diimpor`);
-      load();
-      loadStats();
+      load(); loadStats();
     } catch (err) {
       toast.error(apiError(err, 'Import gagal'));
     }
@@ -321,27 +359,9 @@ export default function Students() {
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Kelola data siswa dan akun akses sistem POSPAY.</p>
         </div>
         <div className="flex flex-wrap gap-3 lg:max-w-2xl">
-          <StatCard
-            label="Total Siswa"
-            value={`${stats.total} Siswa`}
-            icon={Icon.Students}
-            iconBg="bg-blue-50"
-            iconColor="text-blue-600"
-          />
-          <StatCard
-            label="Akun Aktif"
-            value={`${stats.active} Siswa`}
-            icon={Icon.Check}
-            iconBg="bg-emerald-50"
-            iconColor="text-emerald-600"
-          />
-          <StatCard
-            label="Belum Aktif"
-            value={`${stats.inactive} Siswa`}
-            icon={Icon.User}
-            iconBg="bg-amber-50"
-            iconColor="text-amber-500"
-          />
+          <StatCard label="Total Siswa" value={`${stats.total} Siswa`} icon={Icon.Students} iconBg="bg-blue-50" iconColor="text-blue-600" />
+          <StatCard label="Akun Aktif" value={`${stats.active} Siswa`} icon={Icon.Check} iconBg="bg-emerald-50" iconColor="text-emerald-600" />
+          <StatCard label="Belum Aktif" value={`${stats.inactive} Siswa`} icon={Icon.User} iconBg="bg-amber-50" iconColor="text-amber-500" />
         </div>
       </div>
 
@@ -349,71 +369,34 @@ export default function Students() {
       <div className="flex flex-col gap-3 rounded-xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={openCreate} className="inline-flex items-center gap-2 rounded-lg bg-pospay px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-pospay-700">
-            <Icon.Plus width={18} height={18} />
-            Tambah Siswa
+            <Icon.Plus width={18} height={18} /> Tambah Siswa
           </button>
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-lg border border-pospay/30 bg-white px-4 py-2.5 text-sm font-medium text-pospay hover:bg-pospay-50 dark:border-blue-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:bg-slate-700"
-          >
-            <Icon.Upload width={18} height={18} />
-            Import Data
+          <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-2 rounded-lg border border-pospay/30 bg-white px-4 py-2.5 text-sm font-medium text-pospay hover:bg-pospay-50 dark:border-blue-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:bg-slate-700">
+            <Icon.Upload width={18} height={18} /> Import Data
           </button>
           <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={handleImport} />
-          <button
-            type="button"
-            onClick={downloadTemplate}
-            className="inline-flex items-center gap-2 rounded-lg border border-pospay/30 bg-white px-4 py-2.5 text-sm font-medium text-pospay hover:bg-pospay-50 dark:border-blue-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:bg-slate-700"
-          >
-            <Icon.Download width={18} height={18} />
-            Download Template
+          <button type="button" onClick={downloadTemplate} className="inline-flex items-center gap-2 rounded-lg border border-pospay/30 bg-white px-4 py-2.5 text-sm font-medium text-pospay hover:bg-pospay-50 dark:border-blue-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:bg-slate-700">
+            <Icon.Download width={18} height={18} /> Download Template
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[220px] flex-1 lg:w-64 lg:flex-none">
             <Icon.Search width={18} height={18} className="absolute left-3 top-2.5 text-slate-400" />
-            <input
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-3 text-sm outline-none focus:border-pospay focus:ring-2 focus:ring-pospay/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-              placeholder="Cari NIS atau nama siswa..."
-              value={filters.search}
-              onChange={(e) => setFilters({ ...filters, search: e.target.value, page: 1 })}
-            />
+            <input className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-3 text-sm outline-none focus:border-pospay focus:ring-2 focus:ring-pospay/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100" placeholder="Cari NIS atau nama siswa..." value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value, page: 1 })} />
           </div>
-          <button
-            type="button"
-            onClick={() => setShowFilter((v) => !v)}
-            className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium ${
-              showFilter ? 'border-pospay bg-pospay-50 text-pospay dark:bg-blue-950/40 dark:text-blue-400' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-            }`}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" />
-            </svg>
-            Filter
+          <button type="button" onClick={() => setShowFilter((v) => !v)} className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium ${showFilter ? 'border-pospay bg-pospay-50 text-pospay dark:bg-blue-950/40 dark:text-blue-400' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'}`}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" /></svg> Filter
           </button>
         </div>
       </div>
 
       {showFilter && (
         <div className="flex flex-wrap gap-3 rounded-xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
-          <select
-            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-pospay dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-            value={filters.classId}
-            onChange={(e) => setFilters({ ...filters, classId: e.target.value, page: 1 })}
-          >
+          <select className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-pospay dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100" value={filters.classId} onChange={(e) => setFilters({ ...filters, classId: e.target.value, page: 1 })}>
             <option value="">Semua Kelas</option>
-            {classes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {formatClassLabel(c.name)}
-              </option>
-            ))}
+            {classes.map((c) => (<option key={c.id} value={c.id}>{formatClassLabel(c.name)}</option>))}
           </select>
-          <select
-            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-pospay dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-            value={filters.status}
-            onChange={(e) => setFilters({ ...filters, status: e.target.value, page: 1 })}
-          >
+          <select className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-pospay dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value, page: 1 })}>
             <option value="">Semua Status Siswa</option>
             <option value="ACTIVE">Aktif</option>
             <option value="INACTIVE">Nonaktif</option>
@@ -426,15 +409,9 @@ export default function Students() {
       {/* Tabel */}
       <div className="overflow-hidden rounded-xl border border-slate-100 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
         {loading ? (
-          <div className="flex h-56 items-center justify-center">
-            <Spinner size={32} />
-          </div>
+          <div className="flex h-56 items-center justify-center"><Spinner size={32} /></div>
         ) : items.length === 0 ? (
-          <EmptyState
-            title="Belum ada data siswa"
-            description="Klik Tambah Siswa untuk menambah data. Data akan tersimpan ke PostgreSQL dan akun login siswa dibuat otomatis."
-            icon={Icon.Students}
-          />
+          <EmptyState title="Belum ada data siswa" description="Klik Tambah Siswa untuk menambah data. Data akan tersimpan ke PostgreSQL dan akun login siswa dibuat otomatis." icon={Icon.Students} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -460,36 +437,15 @@ export default function Students() {
                       <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{s.fullName}</td>
                       <td className="px-4 py-3">{formatClassLabel(s.schoolClass?.name)}</td>
                       <td className="px-4 py-3 font-mono text-xs">{s.user?.username || s.nis}</td>
-                      <td className="px-4 py-3">
-                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${acct.cls}`}>
-                          {acct.label}
-                        </span>
-                      </td>
+                      <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${acct.cls}`}>{acct.label}</span></td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEdit(s)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 px-2.5 py-1.5 text-xs font-medium text-blue-600 hover:bg-blue-50"
-                          >
-                            <Icon.Edit width={14} height={14} />
-                            Edit
+                          {/* Aksi hanya Edit dan Hapus */}
+                          <button type="button" onClick={() => openEdit(s)} disabled={saving} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 px-2.5 py-1.5 text-xs font-medium text-blue-600 hover:bg-blue-50">
+                            <Icon.Edit width={14} height={14} /> Edit
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setResetTarget(s)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 px-2.5 py-1.5 text-xs font-medium text-amber-600 hover:bg-amber-50"
-                          >
-                            <Icon.Lock width={14} height={14} />
-                            Reset Password
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirm(s)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
-                          >
-                            <Icon.Trash width={14} height={14} />
-                            Hapus
+                          <button type="button" onClick={() => setConfirm(s)} disabled={saving} className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50">
+                            <Icon.Trash width={14} height={14} /> Hapus
                           </button>
                         </div>
                       </td>
@@ -500,80 +456,64 @@ export default function Students() {
             </table>
           </div>
         )}
-        {!loading && items.length > 0 && (
-          <StudentsPagination
-            meta={meta}
-            limit={filters.limit}
-            onPage={(p) => setFilters({ ...filters, page: p })}
-            onLimit={(limit) => setFilters({ ...filters, limit, page: 1 })}
-          />
-        )}
+        {!loading && items.length > 0 && <StudentsPagination meta={meta} limit={filters.limit} onPage={(p) => setFilters({ ...filters, page: p })} onLimit={(limit) => setFilters({ ...filters, limit, page: 1 })} />}
       </div>
 
       <ClassManagementSection onClassesChange={refreshClasses} />
+      <StudentCreateModal open={modal?.mode === 'create'} onClose={() => setModal(null)} classes={classes} onSaved={() => { load(); loadStats(); }} />
 
-      <StudentCreateModal
-        open={modal?.mode === 'create'}
-        onClose={() => setModal(null)}
-        classes={classes}
-        onSaved={() => { load(); loadStats(); }}
-      />
-
+      {/* MODAL EDIT SISWA */}
       <Modal
         open={modal?.mode === 'edit'}
-        onClose={() => setModal(null)}
-        title="Edit Siswa"
+        onClose={() => { if (!saving) setModal(null); }}
+        title="Edit Data Siswa"
         size="lg"
         footer={
           <>
-            <button type="button" className="btn-secondary" onClick={() => setModal(null)}>
-              Batal
-            </button>
-            <button type="button" className="btn-primary" onClick={save} disabled={saving}>
-              {saving ? <Spinner size={16} className="text-white" /> : 'Simpan'}
-            </button>
+            <button type="button" className="btn-secondary" onClick={() => setModal(null)} disabled={saving}>Batal</button>
+            <button type="button" className="btn-primary" onClick={save} disabled={saving}>{saving ? <><Spinner size={16} className="text-white mr-2"/> Menyimpan...</> : 'Simpan'}</button>
           </>
         }
       >
         <form onSubmit={save} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="NIS" required>
-            <input className="input" value={form.nis} onChange={(e) => setForm({ ...form, nis: e.target.value })} required disabled />
+            <input className="input bg-slate-50 text-slate-500 cursor-not-allowed" value={form.nis} disabled />
           </Field>
-          <Field label="NISN">
-            <input className="input" value={form.nisn || ''} onChange={(e) => setForm({ ...form, nisn: e.target.value })} />
+          <Field label="NISN" error={errors.nisn}>
+            <div className="relative">
+              <input className="input" value={form.nisn || ''} onChange={(e) => setForm({ ...form, nisn: e.target.value.replace(/\D/g, '') })} disabled={saving} />
+              {isSearchingNisn && <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"><Spinner size={16} /></span>}
+            </div>
+            {nisnMessage && <p className="mt-1 text-xs text-blue-500">{nisnMessage}</p>}
           </Field>
-          <Field label="Nama Lengkap" required>
-            <input className="input" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} required />
+          <Field label="Nama Lengkap" required error={errors.fullName}>
+            <input className="input" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} disabled={saving} />
           </Field>
-          <Field label="Jenis Kelamin">
-            <select className="input" value={form.gender || ''} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
+          <Field label="Jenis Kelamin" required error={errors.gender}>
+            <select className="input" value={form.gender || ''} onChange={(e) => setForm({ ...form, gender: e.target.value })} disabled={saving}>
               <option value="">-</option>
               <option value="L">Laki-laki</option>
               <option value="P">Perempuan</option>
             </select>
           </Field>
-          <Field label="Kelas">
-            <select className="input" value={form.classId || ''} onChange={(e) => setForm({ ...form, classId: e.target.value })}>
+          <Field label="Kelas" required error={errors.classId}>
+            <select className="input" value={form.classId || ''} onChange={(e) => setForm({ ...form, classId: e.target.value })} disabled={saving}>
               <option value="">-</option>
-              {classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {formatClassLabel(c.name)}
-                </option>
-              ))}
+              {classes.map((c) => (<option key={c.id} value={c.id}>{formatClassLabel(c.name)}</option>))}
             </select>
           </Field>
           <Field label="No. HP Siswa">
-            <input className="input" value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            <input className="input" value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} disabled={saving} />
           </Field>
           <Field label="Nama Orang Tua">
-            <input className="input" value={form.parentName || ''} onChange={(e) => setForm({ ...form, parentName: e.target.value })} />
+            <input className="input" value={form.parentName || ''} onChange={(e) => setForm({ ...form, parentName: e.target.value })} disabled={saving} />
           </Field>
           <Field label="No. HP Orang Tua">
-            <input className="input" value={form.parentPhone || ''} onChange={(e) => setForm({ ...form, parentPhone: e.target.value })} />
+            <input className="input" value={form.parentPhone || ''} onChange={(e) => setForm({ ...form, parentPhone: e.target.value })} disabled={saving} />
           </Field>
           <div className="sm:col-span-2">
             <Field label="Alamat">
-              <textarea className="input" rows={2} value={form.address || ''} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+              <textarea className="input" rows={2} value={form.address || ''} onChange={(e) => setForm({ ...form, address: e.target.value })} disabled={saving} />
             </Field>
           </div>
         </form>
@@ -584,14 +524,6 @@ export default function Students() {
         message={`Hapus siswa "${confirm?.fullName}"? Tindakan ini tidak dapat dibatalkan.`}
         onConfirm={del}
         onClose={() => setConfirm(null)}
-        loading={saving}
-      />
-
-      <ConfirmDialog
-        open={!!resetTarget}
-        message={`Reset password akun siswa "${resetTarget?.fullName}" (${resetTarget?.nis})?`}
-        onConfirm={resetPassword}
-        onClose={() => setResetTarget(null)}
         loading={saving}
       />
     </div>

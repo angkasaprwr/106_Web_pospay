@@ -38,8 +38,9 @@ export default function Login() {
     e.preventDefault();
     setLoading(true);
     try {
-      await login(form.username, form.password);
-      if (remember) localStorage.setItem(REMEMBER_KEY, form.username);
+      const username = String(form.username || '').trim();
+      await login(username, form.password);
+      if (remember) localStorage.setItem(REMEMBER_KEY, username);
       else localStorage.removeItem(REMEMBER_KEY);
       toast.success('Login berhasil');
       navigate('/');

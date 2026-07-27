@@ -492,6 +492,7 @@ model PaymentTransaction {
   @@index([paymentId])
   @@index([orderId])
   @@index([transactionId])
+  @@unique([transactionId])
 }
 
 model PaymentWebhook {
@@ -509,6 +510,7 @@ model PaymentWebhook {
   @@index([paymentId])
   @@index([orderId])
   @@index([createdAt])
+  @@unique([paymentId, orderId, eventType])
 }
 
 model Dispensation {
@@ -591,6 +593,7 @@ model ChatSession {
 
   messages   ChatMessage[]
 
+  @@unique([userId])
   @@index([userId])
   @@index([status])
 }

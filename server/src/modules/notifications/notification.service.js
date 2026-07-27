@@ -1,5 +1,6 @@
 const { prisma } = require('../../config/prisma');
 const fcm = require('../../services/fcm.service');
+const { emitNotificationChanged } = require('../../services/socket.service');
 const { logger } = require('../../utils/logger');
 
 /**
@@ -31,6 +32,12 @@ async function notifyUser(userId, { title, body, type = null, data = {} }) {
     await prisma.notification.update({ where: { id: notification.id }, data: { status: 'FAILED', error: e.message } }).catch(() => {});
   }
 
+  emitNotificationChanged(userId, {
+    id: notification.id,
+    title: notification.title,
+    type: notification.type,
+    createdAt: notification.createdAt,
+  });
   return notification;
 }
 

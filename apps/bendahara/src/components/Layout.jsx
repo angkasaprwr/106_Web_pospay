@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate, Outlet, Link } from 'react-router-dom';
 import { Icon } from './Icons';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { api } from '../lib/api';
 import { formatDateTime } from '../lib/format';
+import { usePortalCatalogSync } from '../hooks/usePortalCatalogSync';
 import AppFooter from './AppFooter';
 import PospayLogo from './login/PospayLogo';
 
@@ -34,21 +35,25 @@ function Notifications() {
   const [unread, setUnread] = useState(0);
   const ref = useRef();
 
-  const load = async () => {
+  const load = useCallback(async () => {
+    console.log('[Bendahara Notifications] Request API: /notifications?limit=10');
     try {
-      const { data } = await api.get('/notifications?limit=10');
+      const { data } = await api.get('/notifications?limit=10', {
+        headers: { 'Cache-Control': 'no-cache' },
+      });
+      console.log('[Bendahara Notifications] Response data:', data);
       setItems(data.data);
       setUnread(data.meta?.unread || 0);
-    } catch {
-      /* ignore */
+    } catch (error) {
+      console.error('[Bendahara Notifications] Failed fetching notifications:', error);
     }
-  };
+  }, []);
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 30000);
-    return () => clearInterval(t);
-  }, []);
+  }, [load]);
+
+  usePortalCatalogSync(load);
 
   useEffect(() => {
     const onClick = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
@@ -151,7 +156,11 @@ function ProfileMenu() {
           fill="none"
           stroke="currentColor"
           strokeWidth="2"
-          className="rotate-90 text-white/80"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={`text-white/80 transition-transform duration-200 ${
+            open ? "rotate-180" : "rotate-0"
+          }`}
         >
           <path d="M6 9l6 6 6-6" />
         </svg>

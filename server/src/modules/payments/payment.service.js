@@ -22,6 +22,20 @@ async function getById(id) {
   return payment;
 }
 
+function sanitizePaymentMethod(method) {
+  if (!method) return null;
+  const {
+    midtransServerKey,
+    midtransClientKey,
+    accountNo,
+    accountName,
+    merchantId,
+    callbackUrl,
+    ...safe
+  } = method;
+  return safe;
+}
+
 async function getForStudent(user, id) {
   const student = await resolveStudent(user);
   const payment = await prisma.payment.findUnique({
@@ -34,7 +48,10 @@ async function getForStudent(user, id) {
   if (!payment || payment.bill.studentId !== student.id) {
     throw ApiError.notFound('Pembayaran tidak ditemukan');
   }
-  return payment;
+  return {
+    ...payment,
+    paymentMethod: sanitizePaymentMethod(payment.paymentMethod),
+  };
 }
 
 async function getQrForStudent(user, id) {
@@ -49,8 +66,6 @@ async function getQrForStudent(user, id) {
       reference: payment.reference,
       amount: toNumber(payment.amount),
       methodName: method?.name || payment.channel,
-      accountNo: method?.accountNo || null,
-      accountName: method?.accountName || 'SMP Pusponegoro Brebes',
       status: payment.status,
       qrDataUrl: payment.qrUrl,
       qr_string: payment.qrString,
@@ -66,8 +81,6 @@ async function getQrForStudent(user, id) {
     reference: payment.reference,
     amount: toNumber(payment.amount),
     methodName: method?.name || payment.channel,
-    accountNo: method?.accountNo || null,
-    accountName: method?.accountName || 'SMP Pusponegoro Brebes',
     status: payment.status,
     qrDataUrl,
   };

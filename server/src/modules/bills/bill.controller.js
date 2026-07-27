@@ -4,11 +4,13 @@ const service = require('./bill.service');
 
 const list = asyncHandler(async (req, res) => {
   const { items, ...meta } = await service.list(req.validatedQuery);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   return paginated(res, items, meta, 'Daftar tagihan');
 });
 
 const detail = asyncHandler(async (req, res) => {
   const bill = await service.getById(req.params.id);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   return ok(res, bill);
 });
 

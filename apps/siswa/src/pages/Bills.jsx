@@ -166,7 +166,6 @@ export default function Bills() {
       return;
     }
 
-    // Pembayaran pending metode yang sama → lanjut konfirmasi (tunai: menunggu bendahara)
     if (pendingPay && canContinuePending) {
       saveBillPaymentDraft({
         billId: selectedBill.id,
@@ -204,7 +203,6 @@ export default function Bills() {
         });
         paymentId = data?.data?.id;
       } else {
-        // Transfer manual / metode lain → catat PENDING agar tampil di Status Tagihan
         const fd = new FormData();
         fd.append('billId', selectedBill.id);
         fd.append('amount', String(totalDue));
@@ -227,7 +225,6 @@ export default function Bills() {
         paymentId,
       });
 
-      // Soft refresh daftar agar pending terlihat di portal siswa
       await loadData({ silent: true });
       navigate('/tagihan/konfirmasi');
     } catch (e) {
@@ -247,9 +244,10 @@ export default function Bills() {
             Kelola dan lakukan pembayaran tagihan sekolah Anda dengan mudah.
           </p>
         </div>
+        {/* Tombol Ajukan Dispensasi dipastikan menggunakan Link absolut yang benar */}
         <Link
           to="/tagihan/dispensasi"
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border-2 border-[#0056D2] px-4 py-2.5 text-sm font-semibold text-[#0056D2] hover:bg-blue-50 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-950/40"
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border-2 border-[#0056D2] px-4 py-2.5 text-sm font-semibold text-[#0056D2] hover:bg-blue-50 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-950/45"
         >
           <Icon.Dispensation width={18} height={18} />
           Ajukan Dispensasi
@@ -380,9 +378,6 @@ export default function Bills() {
                       <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                         {CHANNEL_LABELS[method.channel] || method.channel}
                       </p>
-                      {method.accountNo && (
-                        <p className="mt-1 font-mono text-xs text-slate-600 dark:text-slate-300">{method.accountNo}</p>
-                      )}
                     </button>
                   );
                 })}

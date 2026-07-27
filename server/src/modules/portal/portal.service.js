@@ -103,7 +103,12 @@ async function billDetail(user, id) {
     include: { feeType: true, payments: { orderBy: { createdAt: 'desc' }, include: { paymentMethod: true } }, dispensations: true },
   });
   if (!bill || bill.studentId !== student.id) throw ApiError.notFound('Tagihan tidak ditemukan');
-  return bill;
+  const { sanitizeMethodForPortal } = require('../payment/payment.service');
+  const payments = bill.payments.map((payment) => ({
+    ...payment,
+    paymentMethod: sanitizeMethodForPortal(payment.paymentMethod),
+  }));
+  return { ...bill, payments };
 }
 
 async function listPayments(user, query) {
@@ -131,7 +136,16 @@ async function listPayments(user, query) {
     }),
     prisma.payment.count({ where }),
   ]);
-  return { items, total, page, limit };
+  const { sanitizeMethodForPortal } = require('../payment/payment.service');
+  return {
+    items: items.map((payment) => ({
+      ...payment,
+      paymentMethod: sanitizeMethodForPortal(payment.paymentMethod),
+    })),
+    total,
+    page,
+    limit,
+  };
 }
 
 async function listDispensations(user, query) {

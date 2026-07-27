@@ -187,14 +187,15 @@ async function createMidtransPayment(input, actor, req) {
 
       // Reuse hanya QR EMV Midtrans yang masih berlaku (< 24 jam)
       if (!canUpgrade && hasEmv && !expired) {
-        const qr_url = await resolveQrDisplayUrl(full.qrUrl, full.qrString, { serverKey: keys.serverKey });
-        if (qr_url) {
+        const qrUrl = await resolveQrDisplayUrl(full.qrUrl, full.qrString, { serverKey: keys.serverKey, preferDataUrl: true });
+        if (qrUrl) {
           const sandboxLocal = String(full.transactionId || '').startsWith('sandbox-local-');
           return {
             ...full,
             qr_string: full.qrString,
-            qr_url: qr_url || full.qrUrl,
-            qrDataUrl: qr_url,
+            qr_url: qrUrl,
+            qrDataUrl: qrUrl,
+            midtrans_qr_image_url: /^https?:\/\//i.test(String(full.qrUrl || '')) ? full.qrUrl : null,
             expiry_time: full.expiryTime,
             transaction_id: full.transactionId,
             order_id: full.orderId,
@@ -203,11 +204,11 @@ async function createMidtransPayment(input, actor, req) {
             invoice_no: bill.invoiceNo,
             school_account: schoolAccount,
             sandbox_local: sandboxLocal,
-            scannable: true,
-            snap_token: null,
-            token: null,
-            snap_redirect_url: null,
-            redirect_url: null,
+            scannable: !sandboxLocal,
+            snap_token: full.snapToken || null,
+            token: full.snapToken || null,
+            snap_redirect_url: full.redirectUrl || null,
+            redirect_url: full.redirectUrl || null,
             midtrans_client_key: keys.clientKey,
             midtrans_is_production: keys.isProduction,
             midtrans_channel_inactive: false,
@@ -256,34 +257,7 @@ async function createMidtransPayment(input, actor, req) {
     'Transaksi QRIS Midtrans dibuat',
   );
 
-  const buildLocalQrisCharge = async (reason) => {
-    // QR demo — BUKAN EMV QRIS, tidak bisa di-scan e-wallet/bank (hanya alur UI dev)
-    const qrPayload = [
-      'POSPAY-QRIS-DEMO-NOT-SCANNABLE',
-      `INV:${bill.invoiceNo}`,
-      `ORDER:${orderId}`,
-      `AMT:${Math.round(Number(amount))}`,
-      `BANK:${schoolAccount.bank}`,
-      `REK:${schoolAccount.accountNo}`,
-      `AN:${schoolAccount.accountName}`,
-    ].join('|');
-    const qrDataUrl = await QRCode.toDataURL(qrPayload, { width: 280, margin: 1, errorCorrectionLevel: 'M' });
-    return {
-      transactionId: `sandbox-local-${payment.id}`,
-      orderId,
-      grossAmount: amount,
-      qrString: qrPayload,
-      qrUrl: qrDataUrl,
-      expiryTime: new Date(Date.now() + 30 * 60 * 1000),
-      midtransStatus: 'pending',
-      statusCode: '201',
-      scannable: false,
-      raw: { sandbox_local: true, reason, school_account: schoolAccount, scannable: false },
-    };
-  };
-
   let charge;
-  let sandboxLocal = false;
   let snapPayload = null;
   const itemDetails = [
     {
@@ -300,14 +274,10 @@ async function createMidtransPayment(input, actor, req) {
   };
 
   if (!midtransGateway.hasValidMidtransKeys(keys)) {
-    if (!env.midtrans.sandboxFallback) {
-      await prisma.payment.delete({ where: { id: payment.id } }).catch(() => {});
-      throw ApiError.badRequest(
-        'QRIS Midtrans belum dikonfigurasi. Isi MIDTRANS_SERVER_KEY dan MIDTRANS_CLIENT_KEY di server/.env.',
-      );
-    }
-    sandboxLocal = true;
-    charge = await buildLocalQrisCharge('midtrans_keys_invalid_or_placeholder');
+    await prisma.payment.delete({ where: { id: payment.id } }).catch(() => {});
+    throw ApiError.badRequest(
+      'QRIS Midtrans belum dikonfigurasi. Isi MIDTRANS_SERVER_KEY dan MIDTRANS_CLIENT_KEY di server/.env atau di pengaturan metode QRIS.',
+    );
   } else {
     // WAJIB: Core API QRIS → qr_string EMV Midtrans (bukan Snap token / order_id)
     try {
@@ -346,7 +316,7 @@ async function createMidtransPayment(input, actor, req) {
         });
       } catch (snapErr) {
         logger.warn('Snap createTransaction opsional gagal (QR Core tetap dipakai)', snapErr.message);
-        snapPayload = null;
+        //snapPayload = null;
       }
     } catch (coreErr) {
       // Coba ulang dengan MIDTRANS_SANDBOX_* jika tersedia
@@ -376,7 +346,6 @@ async function createMidtransPayment(input, actor, req) {
         );
       }
     }
-    snapPayload = null;
   }
 
   const updated = await paymentRepository.updatePaymentWithHistory(
@@ -392,12 +361,9 @@ async function createMidtransPayment(input, actor, req) {
       ...(charge.orderId && charge.orderId !== orderId ? { orderId: charge.orderId } : {}),
     },
     {
-      note: sandboxLocal
-        ? 'QRIS demo lokal (belum scannable)'
-        : 'QRIS Midtrans Core EMV (scannable GoPay/DANA/OVO/ShopeePay/BRImo/Livin/BCA/dll)',
+      note: 'QRIS Midtrans Core EMV (scannable GoPay/DANA/OVO/ShopeePay/BRImo/Livin/BCA/dll)',
       metadata: {
         statusCode: charge.statusCode,
-        sandboxLocal,
         snap: Boolean(snapPayload),
         snapToken: snapPayload?.snapToken || null,
         redirectUrl: snapPayload?.redirectUrl || null,
@@ -410,14 +376,14 @@ async function createMidtransPayment(input, actor, req) {
   await paymentRepository.createMidtransLog({
     paymentId: payment.id,
     orderId,
-    eventType: sandboxLocal ? 'charge_sandbox_local' : (snapPayload ? 'charge_qris_core_and_snap' : 'charge_qris_core'),
+    eventType: snapPayload ? 'charge_qris_core_and_snap' : 'charge_qris_core',
     payload: { orderId, amount, schoolAccount, enabled_payments: midtransGateway.DEFAULT_SNAP_ENABLED_PAYMENTS },
     response: { core: charge.raw, snap: snapPayload ? { token: snapPayload.snapToken, redirect_url: snapPayload.redirectUrl } : null },
   });
 
   await recordAudit({ userId: actor.id, action: 'CREATE', entity: 'Payment', entityId: payment.id, req });
 
-  const qr_url = await resolveQrDisplayUrl(charge.qrUrl, charge.qrString, { serverKey: keys.serverKey });
+  const qr_url = await resolveQrDisplayUrl(charge.qrUrl, charge.qrString, { serverKey: keys.serverKey, preferDataUrl: true });
 
   if (!qr_url || !isEmvQrisString(charge.qrString)) {
     await prisma.payment.delete({ where: { id: payment.id } }).catch(() => {});
@@ -427,7 +393,7 @@ async function createMidtransPayment(input, actor, req) {
   }
 
   const channelInactive = Boolean(snapPayload?.channelInactive);
-  const scannable = isEmvQrisString(charge.qrString) && !sandboxLocal;
+  const scannable = isEmvQrisString(charge.qrString);
   logger.info('QRIS Loaded', {
     orderId: charge.orderId || orderId,
     expiryTime: charge.expiryTime,
@@ -437,7 +403,6 @@ async function createMidtransPayment(input, actor, req) {
 
   emitPaymentUpdated({ ...updated, bill: { student } }, {
     paymentType: 'QRIS_MIDTRANS',
-    sandboxLocal,
     scannable,
     snap: Boolean(snapPayload),
     channelInactive,
@@ -448,14 +413,15 @@ async function createMidtransPayment(input, actor, req) {
     qr_string: charge.qrString,
     qr_url: qr_url || charge.qrUrl,
     qrDataUrl: qr_url,
+    midtrans_qr_image_url: /^https?:\/\//i.test(String(charge.qrUrl || '')) ? charge.qrUrl : null,
     expiry_time: charge.expiryTime,
     transaction_id: charge.transactionId,
-    order_id: orderId,
+    order_id: charge.orderId || orderId,
     gross_amount: toNumber(amount),
     school_name: env.school.name,
     invoice_no: bill.invoiceNo,
     school_account: schoolAccount,
-    sandbox_local: sandboxLocal,
+    sandbox_local: false,
     scannable,
     midtrans_channel_inactive: channelInactive,
     midtrans_hint: channelInactive
@@ -474,7 +440,7 @@ async function createMidtransPayment(input, actor, req) {
     enabled_payments: midtransGateway.DEFAULT_SNAP_ENABLED_PAYMENTS,
     qris_interop_channels: midtransGateway.QRIS_INTEROP_CHANNELS,
     midtrans_probe: snapPayload?.probeRaw || null,
-    display_mode: sandboxLocal ? 'demo' : 'qris_image',
+    display_mode: 'qris_image',
     created_at: updated.createdAt || new Date(),
     midtrans_simulator_url: !keys.isProduction && scannable
       ? 'https://simulator.sandbox.midtrans.com/openapi/qris/index'
@@ -632,6 +598,59 @@ async function getStatus(invoiceRef, actor) {
     if (payment.bill.studentId !== student.id) throw ApiError.forbidden('Akses ditolak');
   }
 
+  // Webhook delivery is not guaranteed to reach a local/private server. For a
+  // pending Midtrans payment, reconcile from the authoritative Status API while
+  // the client is polling. The same idempotent finalizer is used as webhooks.
+  if (
+    payment.status === 'PENDING'
+    && payment.orderId
+    && isMidtransQrisMethod(payment.paymentMethod)
+  ) {
+    const keys = midtransGateway.resolveKeys(payment.paymentMethod);
+    if (midtransGateway.hasValidMidtransKeys(keys)) {
+      try {
+        const statusPayload = await midtransGateway.getTransactionStatus(payment.paymentMethod, payment.orderId);
+        const transactionStatus = String(statusPayload.transaction_status || '').toLowerCase();
+        logger.info('Midtrans Status API reconciliation', {
+          paymentId: payment.id,
+          orderId: payment.orderId,
+          transactionId: statusPayload.transaction_id || null,
+          transactionStatus,
+          paymentType: statusPayload.payment_type || null,
+          settlementTime: statusPayload.settlement_time || null,
+        });
+        if (midtransGateway.isSettlementStatus(transactionStatus) || transactionStatus === 'success') {
+          payment = await finalizeVerifiedPayment(payment, null, null, {
+            paidAt: statusPayload.settlement_time ? new Date(statusPayload.settlement_time) : new Date(),
+            settlementTime: statusPayload.settlement_time ? new Date(statusPayload.settlement_time) : new Date(),
+            fraudStatus: statusPayload.fraud_status || null,
+            midtransStatus: transactionStatus,
+            transactionId: statusPayload.transaction_id || payment.transactionId,
+            orderId: payment.orderId,
+            paymentType: statusPayload.payment_type || payment.paymentType || 'qris',
+            grossAmount: statusPayload.gross_amount || payment.amount,
+            transactionTime: statusPayload.transaction_time ? new Date(statusPayload.transaction_time) : new Date(),
+            metadata: statusPayload,
+            note: 'Pembayaran Midtrans terverifikasi via Status API reconciliation',
+          });
+          logger.info('Payment reconciled from Midtrans Status API', {
+            paymentId: payment.id,
+            orderId: payment.orderId,
+            status: payment.status,
+          });
+        }
+      } catch (error) {
+        // A transient Midtrans API failure must not make the status endpoint fail;
+        // the next two-second poll retries reconciliation.
+        logger.warn('Midtrans Status API reconciliation failed', {
+          paymentId: payment.id,
+          orderId: payment.orderId,
+          err: error.message,
+        });
+      }
+    }
+  }
+
   const keys = midtransGateway.resolveKeys(payment.paymentMethod);
   return formatPaymentStatusResponse(payment, {
     serverKey: keys.serverKey,
@@ -671,7 +690,69 @@ async function applyPaymentToBill(tx, billId) {
 }
 
 async function finalizeVerifiedPayment(payment, actor, req, meta = {}) {
-  const result = await prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
+    // Re-read current payment inside transaction to ensure idempotency and avoid race conditions
+    const current = await tx.payment.findUnique({ where: { id: payment.id } });
+    if (!current) throw ApiError.notFound('Pembayaran tidak ditemukan');
+    if (current.status === 'VERIFIED') {
+      // Already processed by another webhook/actor — return fresh payment and flag as alreadyVerified
+      const existing = await tx.payment.findUnique({
+        where: { id: payment.id },
+        include: { bill: { include: { student: true, feeType: true } }, paymentMethod: true },
+      });
+      return { payment: existing, alreadyVerified: true };
+    }
+
+    // Never settle more than the bill's remaining balance. This protects
+    // against a second Midtrans order for a bill that was already paid.
+    const billForSettlement = await tx.bill.findUnique({
+      where: { id: current.billId },
+      include: { payments: { where: { status: 'VERIFIED' }, select: { amount: true } } },
+    });
+    const verifiedAmount = billForSettlement.payments.reduce((sum, item) => sum + toNumber(item.amount), 0);
+    const billTotal = toNumber(billForSettlement.amount) - toNumber(billForSettlement.discount);
+    const remainingAmount = Math.max(0, billTotal - verifiedAmount);
+    if (remainingAmount <= 0 || toNumber(current.amount) > remainingAmount + 0.001) {
+      const rejected = await tx.payment.update({
+        where: { id: current.id },
+        data: {
+          status: 'REJECTED',
+          midtransStatus: meta.midtransStatus || 'settlement_duplicate',
+          rejectionReason: 'Pembayaran melebihi sisa tagihan atau tagihan sudah lunas',
+        },
+        include: {
+          bill: { include: { student: true, feeType: true } },
+          paymentMethod: true,
+        },
+      });
+      await tx.paymentHistory.create({
+        data: {
+          paymentId: current.id,
+          status: 'REJECTED',
+          amount: current.amount,
+          note: 'Pembayaran Midtrans ditolak karena tagihan sudah lunas/kelebihan bayar',
+          metadata: meta.metadata || null,
+        },
+      });
+      return { payment: rejected, alreadyProcessed: true };
+    }
+
+    // Optionally create payment transaction record atomically (idempotent)
+    const transactionId = meta.transactionId || null;
+    if (transactionId) {
+      await paymentRepository.createPaymentTransaction({
+        paymentId: payment.id,
+        transactionId,
+        orderId: meta.orderId || payment.orderId || null,
+        paymentType: meta.paymentType || payment.paymentType || null,
+        grossAmount: meta.grossAmount || payment.amount,
+        transactionTime: meta.transactionTime || null,
+        settlementTime: meta.settlementTime || null,
+        fraudStatus: meta.fraudStatus || null,
+        status: meta.midtransStatus || 'settlement',
+      }, tx);
+    }
+
     const updated = await tx.payment.update({
       where: { id: payment.id },
       data: {
@@ -683,7 +764,7 @@ async function finalizeVerifiedPayment(payment, actor, req, meta = {}) {
         fraudStatus: meta.fraudStatus || null,
         signatureKey: meta.signatureKey || null,
         midtransStatus: meta.midtransStatus || payment.midtransStatus,
-        transactionId: meta.transactionId || payment.transactionId,
+        transactionId: transactionId || payment.transactionId,
         note: meta.note || payment.note,
         rejectionReason: null,
       },
@@ -692,6 +773,7 @@ async function finalizeVerifiedPayment(payment, actor, req, meta = {}) {
         paymentMethod: true,
       },
     });
+
     await applyPaymentToBill(tx, payment.billId);
     await tx.paymentHistory.create({
       data: {
@@ -718,17 +800,23 @@ async function finalizeVerifiedPayment(payment, actor, req, meta = {}) {
         grossAmount: payment.amount,
       },
     });
-    return updated;
+    return { payment: updated, alreadyVerified: false };
   });
+  const { payment: resultPayment, alreadyVerified, alreadyProcessed } = txResult;
+
+  if (alreadyVerified || alreadyProcessed) {
+    logger.info('finalizeVerifiedPayment: already verified, skipping notifications', { paymentId: payment.id });
+    return resultPayment;
+  }
 
   if (actor?.id) {
     await recordAudit({ userId: actor.id, action: 'VERIFY', entity: 'Payment', entityId: payment.id, req });
   }
 
-  if (result.bill.student.userId) {
+  if (resultPayment.bill.student.userId) {
     await recordPaymentNotification(
       payment.id,
-      result.bill.student.userId,
+      resultPayment.bill.student.userId,
       'PAYMENT_VERIFIED',
       FCM_SUCCESS_TITLE,
       FCM_SUCCESS_BODY,
@@ -737,13 +825,16 @@ async function finalizeVerifiedPayment(payment, actor, req, meta = {}) {
 
   await notifyTreasurers({
     title: 'Pembayaran Masuk',
-    body: `${result.bill.student.fullName} — ${result.bill.feeType.name} ${toNumber(result.amount)} lunas.`,
+    body: `${resultPayment.bill.student.fullName} — ${resultPayment.bill.feeType.name} ${toNumber(resultPayment.amount)} lunas.`,
     type: 'PAYMENT_VERIFIED',
     data: { paymentId: payment.id, billId: payment.billId },
   });
-
-  emitPaymentUpdated(result, { settled: true });
-  return result;
+  emitPaymentUpdated(resultPayment, {
+    settled: true,
+    transactionId: resultPayment.transactionId || resultPayment.transaction_id || null,
+    settlementTime: resultPayment.settlementTime || resultPayment.settlement_time || null,
+  });
+  return resultPayment;
 }
 
 async function handleMidtransWebhook(payload) {
@@ -755,9 +846,55 @@ async function handleMidtransWebhook(payload) {
 
   const keys = midtransGateway.resolveKeys(payment.paymentMethod);
   let signatureValid = false;
-  if (midtransGateway.hasValidMidtransKeys(keys) && payload.signature_key) {
-    signatureValid = midtransGateway.verifySignature(payload, keys.serverKey);
-    if (!signatureValid) throw ApiError.forbidden('Signature Midtrans tidak valid');
+  if (midtransGateway.hasValidMidtransKeys(keys)) {
+    signatureValid = Boolean(payload.signature_key)
+      && midtransGateway.verifySignature(payload, keys.serverKey);
+    if (!signatureValid) {
+      logger.warn('Midtrans signature missing or invalid; attempting Status API fallback', {
+        orderId,
+        hasSignatureKey: Boolean(payload.signature_key),
+      });
+      await paymentRepository.createPaymentWebhook({
+        paymentId: payment.id,
+        provider: 'midtrans',
+        orderId,
+        eventType: String(payload.transaction_status || 'notification'),
+        payload,
+        signatureValid: false,
+        processedAt: new Date(),
+      });
+      try {
+        const statusResp = await midtransGateway.getTransactionStatus(payment.paymentMethod, orderId);
+        await paymentRepository.createMidtransLog({
+          paymentId: payment.id,
+          orderId,
+          eventType: 'status-fallback',
+          payload: statusResp,
+          response: { receivedAt: new Date().toISOString() },
+        });
+        const respStatus = String(statusResp.transaction_status || statusResp.status || '').toLowerCase();
+        if (midtransGateway.isSettlementStatus(respStatus) || respStatus === 'success') {
+          const verified = await finalizeVerifiedPayment(payment, null, null, {
+            paidAt: statusResp.settlement_time ? new Date(statusResp.settlement_time) : new Date(),
+            settlementTime: statusResp.settlement_time ? new Date(statusResp.settlement_time) : new Date(),
+            fraudStatus: statusResp.fraud_status || null,
+            signatureKey: payload.signature_key || null,
+            midtransStatus: respStatus,
+            transactionId: statusResp.transaction_id || payload.transaction_id || payment.transactionId,
+            orderId: orderId,
+            paymentType: statusResp.payment_type || payment.paymentType || 'qris',
+            grossAmount: statusResp.gross_amount || payment.amount,
+            transactionTime: statusResp.transaction_time ? new Date(statusResp.transaction_time) : new Date(),
+            metadata: statusResp,
+            note: 'Pembayaran Midtrans terverifikasi via Status API fallback',
+          });
+          return { payment: verified, settled: true, fallback: true };
+        }
+      } catch (e) {
+        logger.warn('Midtrans Status API fallback failed', { orderId, err: e.message });
+      }
+      throw ApiError.forbidden('Signature Midtrans tidak valid');
+    }
   }
 
   await paymentRepository.createMidtransLog({
@@ -778,7 +915,21 @@ async function handleMidtransWebhook(payload) {
     processedAt: new Date(),
   });
 
+  // Log full webhook essentials for debugging and audit tracing
+  logger.info('Midtrans Webhook payload received', {
+    orderId,
+    transactionId: payload.transaction_id || null,
+    transactionStatus: payload.transaction_status || null,
+    fraudStatus: payload.fraud_status || null,
+    paymentType: payload.payment_type || null,
+    grossAmount: payload.gross_amount || null,
+    signatureKey: payload.signature_key || null,
+    signatureValid: Boolean(signatureValid),
+    receivedAt: new Date().toISOString(),
+  });
+
   if (payment.status === 'VERIFIED') {
+    logger.info('Webhook for already-verified payment', { paymentId: payment.id, orderId });
     return { payment, alreadyVerified: true };
   }
 
@@ -790,28 +941,26 @@ async function handleMidtransWebhook(payload) {
   if (midtransGateway.isSettlementStatus(transactionStatus) || transactionStatus === 'success') {
     logger.info('Payment Success', { orderId, transactionId: payload.transaction_id });
     logger.info('QRIS Paid', { orderId, transactionId: payload.transaction_id });
-    await paymentRepository.createPaymentTransaction({
-      paymentId: payment.id,
-      transactionId: payload.transaction_id || payment.transactionId,
-      orderId,
-      paymentType: payload.payment_type || payment.paymentType || 'qris',
-      grossAmount: payment.amount,
-      transactionTime: payload.transaction_time ? new Date(payload.transaction_time) : new Date(),
-      settlementTime: payload.settlement_time ? new Date(payload.settlement_time) : new Date(),
-      fraudStatus,
-      status: transactionStatus,
-    });
-
-    const verified = await finalizeVerifiedPayment(payment, null, null, {
+    let verified;
+    try {
+      verified = await finalizeVerifiedPayment(payment, null, null, {
       paidAt: payload.settlement_time ? new Date(payload.settlement_time) : new Date(),
       settlementTime: payload.settlement_time ? new Date(payload.settlement_time) : new Date(),
       fraudStatus,
       signatureKey: payload.signature_key || null,
       midtransStatus: transactionStatus,
       transactionId: payload.transaction_id || payment.transactionId,
-      note: 'Pembayaran Midtrans terverifikasi otomatis',
+      orderId: orderId,
+      paymentType: payload.payment_type || payment.paymentType || 'qris',
+      grossAmount: payment.amount,
+      transactionTime: payload.transaction_time ? new Date(payload.transaction_time) : new Date(),
       metadata: payload,
+      note: 'Pembayaran Midtrans terverifikasi otomatis',
     });
+    } catch (e) {
+      logger.error('finalizeVerifiedPayment failed', { paymentId: payment.id, orderId, err: e.message });
+      throw e;
+    }
     return { payment: verified, settled: true };
   }
 
@@ -936,6 +1085,9 @@ async function cancelPendingPayment(paymentId, actor, req) {
     billId: payment.billId,
     billStatus,
   });
+
+  // Ensure billing catalog is refreshed for treasurer and students
+  emitCatalogChanged({ reason: 'payment_cancelled_sync', paymentId, billId: payment.billId, billStatus });
 
   return {
     paymentId,

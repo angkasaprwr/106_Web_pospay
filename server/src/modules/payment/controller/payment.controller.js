@@ -26,16 +26,19 @@ const webhook = asyncHandler(async (req, res) => {
 const status = asyncHandler(async (req, res) => {
   const ref = req.params.orderId || req.params.invoiceId;
   const data = await getPaymentStatusUsecase.execute(ref, req.user);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   return ok(res, data, 'Status pembayaran');
 });
 
 const statusByOrder = asyncHandler(async (req, res) => {
   const data = await paymentService.getStatus(req.params.orderId, req.user);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   return ok(res, data, 'Status pembayaran');
 });
 
 const detail = asyncHandler(async (req, res) => {
   const data = await paymentService.getStatus(req.params.id, req.user);
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   return ok(res, data, 'Detail pembayaran');
 });
 

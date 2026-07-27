@@ -1,4 +1,6 @@
 const { prisma } = require('../../config/prisma');
+const { embedText } = require('../../services/embedding.service');
+const gemini = require('../../services/gemini.service');
 
 const STOPWORDS = new Set([
   'yang', 'dan', 'di', 'ke', 'dari', 'untuk', 'saya', 'apa', 'bagaimana', 'cara', 'kapan',
@@ -22,30 +24,102 @@ function scoreText(queryTokens, text) {
   return score;
 }
 
-/**
- * Retrieve the most relevant Q&A entries and document chunks for a query (lexical RAG).
- */
+function chunkText(content, chunkSize = 800, overlap = 150) {
+  const text = String(content || '');
+  const chunks = [];
+  for (let start = 0; start < text.length; start += chunkSize - overlap) {
+    const end = Math.min(text.length, start + chunkSize);
+    chunks.push(text.slice(start, end));
+    if (end === text.length) break;
+  }
+  return chunks;
+}
+
+function cosineSimilarity(a = [], b = []) {
+  if (!a.length || !b.length || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (!normA || !normB) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+async function embedItems(items, extractor) {
+  const promises = items.map(async (item) => {
+    const text = extractor(item);
+    const vector = await embedText(text);
+    return { item, vector };
+  });
+  return Promise.all(promises);
+}
+
 async function retrieve(query, { qaLimit = 4, docLimit = 3 } = {}) {
-  const tokens = tokenize(query);
   const [qas, docs] = await Promise.all([
     prisma.chatbotQA.findMany({ where: { isActive: true } }),
     prisma.chatbotDocument.findMany({ where: { isActive: true } }),
   ]);
 
-  const rankedQa = qas
-    .map((qa) => ({ qa, score: scoreText(tokens, `${qa.question} ${qa.keywords || ''} ${qa.answer}`) }))
+  const queryTokens = tokenize(query);
+  const lexicalQa = qas
+    .map((qa) => ({ qa, score: scoreText(queryTokens, `${qa.question} ${qa.keywords || ''} ${qa.answer}`) }))
     .filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, qaLimit)
-    .map((r) => r.qa);
+    .slice(0, Math.max(qaLimit, 8));
 
-  const rankedDocs = docs
-    .map((doc) => ({ doc, score: scoreText(tokens, `${doc.title} ${doc.content}`) }))
+  const lexicalDocs = docs
+    .map((doc) => ({ doc, score: scoreText(queryTokens, `${doc.title} ${doc.content}`) }))
     .filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, docLimit)
-    .map((r) => ({ ...r.doc, content: r.doc.content.slice(0, 1200) }));
+    .slice(0, Math.max(docLimit, 6));
 
+  if (gemini.isEnabled()) {
+    try {
+      const queryVector = await embedText(query);
+      if (queryVector.length) {
+        const qaCandidates = await embedItems(lexicalQa.length ? lexicalQa.map((r) => r.qa) : qas, (qa) => `${qa.question} ${qa.answer}`);
+        const docCandidates = [];
+        const docChunks = [];
+        (lexicalDocs.length ? lexicalDocs.map((r) => r.doc) : docs).forEach((doc) => {
+          chunkText(doc.content).forEach((chunk, index) => {
+            docChunks.push({ doc, chunk, index });
+          });
+        });
+        const chunkVectors = await embedItems(docChunks, (chunk) => `${chunk.doc.title}\n${chunk.chunk}`);
+
+        const rankedQa = qaCandidates
+          .map(({ item: qa, vector }) => ({ qa, score: cosineSimilarity(queryVector, vector) }))
+          .filter((r) => r.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, qaLimit)
+          .map((r) => r.qa);
+
+        const rankedDocs = chunkVectors
+          .map(({ item: chunk, vector }) => ({ chunk, score: cosineSimilarity(queryVector, vector) }))
+          .filter((r) => r.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, docLimit)
+          .map((r) => ({
+            id: r.chunk.doc.id,
+            title: r.chunk.doc.title,
+            source: r.chunk.doc.source,
+            content: r.chunk.chunk.slice(0, 1200),
+            score: r.score,
+          }));
+
+        return { qas: rankedQa, docs: rankedDocs };
+      }
+    } catch (e) {
+      // Fall back to lexical retrieval on embed failure.
+    }
+  }
+
+  const rankedQa = lexicalQa.slice(0, qaLimit).map((r) => r.qa);
+  const rankedDocs = lexicalDocs.slice(0, docLimit).map((r) => ({ ...r.doc, content: r.doc.content.slice(0, 1200) }));
   return { qas: rankedQa, docs: rankedDocs };
 }
 

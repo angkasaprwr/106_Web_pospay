@@ -118,6 +118,7 @@ export default function BillConfirm() {
   const [note, setNote] = useState('');
   const [paymentId, setPaymentId] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [midtransQrImageUrl, setMidtransQrImageUrl] = useState('');
   const [transferInfo, setTransferInfo] = useState(null);
   const [paymentStatus, setPaymentStatus] = useState('');
   const [awaitingCashless, setAwaitingCashless] = useState(false);
@@ -175,6 +176,7 @@ export default function BillConfirm() {
       setPaymentStatus(payment.status);
       const nextQr = payment.qr_url || payment.qrDataUrl || '';
       if (nextQr) setQrDataUrl(nextQr);
+      setMidtransQrImageUrl(payment.midtrans_qr_image_url || (/^https?:\/\//i.test(String(nextQr)) ? nextQr : ''));
       if (payment.scannable !== undefined) setQrScannable(Boolean(payment.scannable));
       if (payment.sandbox_local !== undefined) setSandboxLocal(Boolean(payment.sandbox_local));
       if (payment.snap_token) setSnapToken(payment.snap_token);
@@ -192,6 +194,16 @@ export default function BillConfirm() {
         bank: payment.payment_method?.merchantName || payment.payment_method?.name || payment.paymentMethod?.name || null,
       });
       if (payment.status === 'VERIFIED' || payment.payment_status === 'PAID' || payment.bill?.status === 'PAID') {
+        // stop polling and awaiting state before navigating
+        try {
+          setAwaitingCashless(false);
+          if (pollRef.current) {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+          }
+        } catch (e) {
+          // ignore
+        }
         finishSuccess(payment);
       }
       return payment;
@@ -220,7 +232,7 @@ export default function BillConfirm() {
     if (pollRef.current) clearInterval(pollRef.current);
     pollRef.current = setInterval(() => {
       checkPaymentStatus(paymentId);
-    }, 5000);
+    }, 2000);
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
     };
@@ -315,6 +327,7 @@ export default function BillConfirm() {
       setPaymentId(pid);
       setPaymentStatus(paymentData.status || paymentData.transaction_status || 'PENDING');
       setQrDataUrl(qr);
+      setMidtransQrImageUrl(paymentData.midtrans_qr_image_url || (/^https?:\/\//i.test(String(qr)) ? qr : ''));
       setQrScannable(paymentData.scannable !== false && !paymentData.sandbox_local);
       setSandboxLocal(Boolean(paymentData.sandbox_local));
       setSnapToken(nextSnapToken);
@@ -341,7 +354,6 @@ export default function BillConfirm() {
       setSchoolAccount(
         paymentData.school_account || {
           bank: 'BNI',
-          accountNo: methodData.accountNo || '6513009817',
           accountName: methodData.accountName || 'PAPK SMP PUSPONEGORO BREBES',
         },
       );
@@ -507,16 +519,7 @@ export default function BillConfirm() {
   const dueLabel = bill?.dueDate ? formatDate(bill.dueDate) : '—';
 
   const handleCopy = async () => {
-    if (!method?.accountNo) {
-      toast.info('Nomor rekening tidak tersedia untuk metode ini.');
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(method.accountNo);
-      toast.success('Nomor rekening disalin');
-    } catch {
-      toast.error('Gagal menyalin nomor rekening');
-    }
+    toast.info('Nomor rekening tidak ditampilkan di portal siswa.');
   };
 
   const loadSnapScript = useCallback(async (clientKey) => {
@@ -835,23 +838,10 @@ export default function BillConfirm() {
             <div className="mb-5 rounded-xl border border-slate-100 bg-slate-50/50 p-4 dark:border-slate-700 dark:bg-slate-800/40">
               <DetailRow label="Jenis Tagihan" value={bill.feeType?.name || '—'} />
               <DetailRow label="Metode Pembayaran" value={method.name} />
-              {!cashless && !cash && (
-                <>
-                  <DetailRow
-                    label="Nomor Rekening / Virtual Account"
-                    value={method.accountNo || '—'}
-                    action={method.accountNo ? (
-                      <button
-                        type="button"
-                        onClick={handleCopy}
-                        className="rounded-lg border border-[#0056D2] px-3 py-1 text-xs font-semibold text-[#0056D2] dark:border-blue-500 dark:text-blue-400"
-                      >
-                        Salin
-                      </button>
-                    ) : null}
-                  />
-                  <DetailRow label="Atas Nama" value={method.accountName || '—'} />
-                </>
+              {!cashless && !cash && method.instruction && (
+                <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  {method.instruction}
+                </div>
               )}
               {cashless && paymentId && (
                 <DetailRow label="Referensi Pembayaran" value={paymentId.slice(-8).toUpperCase()} />
@@ -902,6 +892,7 @@ export default function BillConfirm() {
                             saveBillPaymentDraft(cleared);
                           }
                           setQrDataUrl('');
+                          setMidtransQrImageUrl('');
                           setQrExpired(false);
                           setCountdown('');
                           setSnapToken('');
@@ -918,7 +909,7 @@ export default function BillConfirm() {
                     <img
                       src={qrDataUrl}
                       alt="QRIS Midtrans scannable"
-                      className="mx-auto h-64 w-64 rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-600"
+                      className="mx-auto h-64 w-64 aspect-square rounded-xl border border-slate-200 bg-white p-2 object-contain dark:border-slate-600"
                     />
                     <p className="text-sm font-medium text-slate-700 dark:text-slate-200">{formatIDR(amount)}</p>
                     {orderId && (
@@ -939,6 +930,18 @@ export default function BillConfirm() {
                       Dana masuk <strong>BNI 6513009817 – PAPK SMP PUSPONEGORO BREBES</strong>.
                       {!midtransIsProduction && (
                         <> Uji bayar Sandbox: <a className="underline font-semibold" href="https://simulator.sandbox.midtrans.com/openapi/qris/index" target="_blank" rel="noreferrer">Midtrans QRIS Simulator</a>.</>
+                      )}
+                      {!midtransIsProduction && midtransQrImageUrl && (
+                        <button
+                          type="button"
+                          className="mt-2 text-[11px] font-semibold text-sky-800 underline dark:text-sky-200"
+                          onClick={async () => {
+                            await navigator.clipboard?.writeText(midtransQrImageUrl);
+                            toast.success('URL QR Midtrans disalin untuk simulator.');
+                          }}
+                        >
+                          Salin URL QR untuk simulator
+                        </button>
                       )}
                     </div>
                     <button
@@ -1064,7 +1067,7 @@ export default function BillConfirm() {
                   <img
                     src={qrDataUrl}
                     alt={`QR pembayaran ${method.name}`}
-                    className="h-56 w-56 rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-600"
+                    className="h-56 w-56 rounded-xl border border-slate-200 bg-white p-2 object-contain dark:border-slate-600"
                   />
                 ) : !midtransTransfer && qrError ? (
                   <div className="flex h-56 w-56 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-rose-200 bg-rose-50 px-3 text-center dark:border-rose-900 dark:bg-rose-950/30">
@@ -1105,12 +1108,9 @@ export default function BillConfirm() {
                 <p className="mt-1 text-center text-xs text-slate-500 dark:text-slate-400">
                   {schoolName}
                 </p>
-                {midtrans && schoolAccount && (
+                {midtrans && (
                   <p className="mt-2 text-center text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                    Dana masuk rekening sekolah:<br />
-                    <span className="font-semibold text-slate-700 dark:text-slate-200">
-                      {schoolAccount.accountNo} — {schoolAccount.bank} — {schoolAccount.accountName}
-                    </span>
+                    Pembayaran akan diselesaikan melalui Midtrans ke rekening resmi sekolah.
                   </p>
                 )}
                 {midtrans && sandboxLocal && qrDataUrl && !snapToken && (

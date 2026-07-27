@@ -13,6 +13,7 @@ const EVENTS = {
   PAYMENT_VERIFIED: 'payment:verified',
   PAYMENT_PENDING: 'payment:pending',
   CATALOG_CHANGED: 'catalog:changed',
+  NOTIFICATION_CHANGED: 'notification:changed',
   STUDENT_CHANGED: 'student:changed',
 };
 
@@ -76,6 +77,11 @@ function emitCatalogChanged(payload = {}) {
   io.to('role:BENDAHARA').emit(EVENTS.CATALOG_CHANGED, payload);
 }
 
+function emitNotificationChanged(userId, payload = {}) {
+  if (!io || !userId) return;
+  io.to(`user:${userId}`).emit(EVENTS.NOTIFICATION_CHANGED, payload);
+}
+
 function emitBillCreated(bill) {
   const data = {
     id: bill.id,
@@ -131,6 +137,7 @@ module.exports = {
   emitToUser,
   emitToRole,
   emitCatalogChanged,
+  emitNotificationChanged,
   emitBillCreated,
   emitPaymentUpdated,
   emitStudentChanged,

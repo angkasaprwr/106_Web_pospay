@@ -14,7 +14,7 @@ const verifyRegistrationSchema = z.object({
 });
 
 const loginSchema = z.object({
-  username: z.string().min(1, 'Username wajib diisi'),
+  username: z.string().trim().min(1, 'Username wajib diisi'),
   password: z.string().min(1, 'Password wajib diisi'),
 });
 

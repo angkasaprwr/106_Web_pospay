@@ -1,284 +1,328 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { api } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { api, apiError } from '../lib/api';
 import { useToast } from '../context/ToastContext';
-import { Icon } from '../components/Icons';
 import { Spinner } from '../components/ui';
-
-const CARD = 'rounded-2xl border border-slate-100 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900';
-const INPUT =
-  'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:border-[#0056D2] focus:outline-none focus:ring-1 focus:ring-[#0056D2] dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-blue-500 dark:focus:ring-blue-500';
-const READONLY =
-  'w-full rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200';
-
-const HUBUNGAN_OPTIONS = ['Ayah', 'Ibu', 'Wali'];
-const JENIS_DISPENSASI = [
-  { value: 'DISCOUNT', label: 'Keringanan Tagihan' },
-  { value: 'POSTPONE', label: 'Penundaan Pembayaran' },
-  { value: 'WAIVER', label: 'Pembebasan Tagihan' },
-];
-
-function formatClassLabel(name) {
-  if (!name) return '—';
-  const roman = { 7: 'VII', 8: 'VIII', 9: 'IX' };
-  const m = String(name).match(/^(\d)\s*(.*)$/);
-  if (!m) return name;
-  const grade = roman[Number(m[1])] || m[1];
-  const section = m[2] || '';
-  return section ? `${grade} ${section}`.trim() : grade;
-}
-
-function SectionBadge({ num, title }) {
-  return (
-    <div className="mb-4 flex items-center gap-3">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0056D2] text-sm font-bold text-white dark:bg-blue-600">
-        {num}
-      </span>
-      <h2 className="text-base font-bold text-slate-800 dark:text-slate-100">{title}</h2>
-    </div>
-  );
-}
-
-function FieldLabel({ children, hint }) {
-  return (
-    <div className="mb-1.5">
-      <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">{children}</label>
-      {hint && <p className="mt-0.5 text-xs text-slate-400 dark:text-slate-500">{hint}</p>}
-    </div>
-  );
-}
+import { Icon } from '../components/Icons';
 
 export default function DispensationApply() {
   const navigate = useNavigate();
   const toast = useToast();
-  const { user } = useAuth();
-  const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
+
+  const [loadingProfile, setLoadingProfile] = useState(true);
+  const [loadingBills, setLoadingBills] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Gunakan ref untuk memastikan pengambilan data dan update loading dijalankan tepat sekali
+  const hasFetched = useRef(false);
+
+  const [student, setStudent] = useState({
+    fullName: '—',
+    nis: '—',
+    className: '—',
+  });
+
+  const [bills, setBills] = useState([]);
   const [form, setForm] = useState({
     parentName: '',
-    relation: '',
-    dispType: 'DISCOUNT',
+    parentRelation: '',
+    parentPhone: '', // Kolom input No. HP Orang Tua/Wali
+    dispensationType: 'Keringanan Tagihan',
     billId: '',
     amount: '',
     reason: '',
   });
 
+  const loadData = useCallback(async () => {
+    if (hasFetched.current) return;
+    hasFetched.current = true;
+
+    setLoadingProfile(true);
+    setLoadingBills(true);
+    const startFetch = Date.now();
+
+    try {
+      const [profileRes, billsRes] = await Promise.allSettled([
+        api.get('/auth/me'),
+        api.get('/bills/my-bills'), // Mengambil data tagihan terbaru yang berhasil ditambahkan
+      ]);
+
+      if (profileRes.status === 'fulfilled') {
+        const uData = profileRes.value.data?.data;
+        setStudent({
+          fullName: uData?.fullName || uData?.student?.fullName || '—',
+          nis: uData?.username || uData?.student?.nis || '—',
+          className: uData?.student?.schoolClass?.name || '—',
+        });
+      }
+
+      if (billsRes.status === 'fulfilled') {
+        const rawBills = billsRes.value.data?.data || [];
+        setBills(Array.isArray(rawBills) ? rawBills : []);
+      }
+    } catch (err) {
+      toast.error('Gagal memuat data dispensasi.');
+    } finally {
+      // Memastikan proses loading update berjalan sekali selama tepat 2 detik (2000 ms)
+      const elapsed = Date.now() - startFetch;
+      const remainingTime = Math.max(0, 2000 - elapsed);
+
+      setTimeout(() => {
+        setLoadingProfile(false);
+        setLoadingBills(false);
+      }, remainingTime);
+    }
+  }, [toast]);
+
   useEffect(() => {
-    api.get('/auth/me')
-      .then(({ data }) => setProfile(data.data))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
+    loadData();
+  }, [loadData]);
 
-  const displayName = profile?.fullName || user?.fullName || '—';
-  const nis = profile?.username || user?.username || '—';
-  const classLabel = formatClassLabel(profile?.student?.schoolClass?.name);
-  const reasonLen = form.reason.length;
-
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    toast.info('Pengajuan dispensasi akan terkirim ke bendahara setelah uji CRUD selesai di portal siswa dan bendahara.');
+    if (!form.billId) {
+      toast.error('Silakan pilih tagihan yang ingin diajukan.');
+      return;
+    }
+    if (!form.amount || Number(form.amount) <= 0) {
+      toast.error('Masukkan jumlah pengajuan yang valid.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await api.post('/dispensations', {
+        billId: form.billId,
+        parentName: form.parentName,
+        parentRelation: form.parentRelation,
+        parentPhone: form.parentPhone,
+        type: form.dispensationType,
+        amount: Number(form.amount),
+        reason: form.reason,
+      });
+
+      toast.success('Pengajuan dispensasi berhasil dikirim.');
+      navigate('/tagihan');
+    } catch (err) {
+      toast.error(apiError(err) || 'Gagal mengirim pengajuan dispensasi.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
-    <div className="space-y-6 pb-24">
-      <Link
-        to="/tagihan"
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-[#0056D2] dark:text-slate-400 dark:hover:text-blue-400"
-      >
-        <Icon.ChevronRight width={16} height={16} className="rotate-180" />
-        Kembali
-      </Link>
-
+    <div className="mx-auto max-w-5xl space-y-6 pb-12">
       <div>
-        <h1 className="text-2xl font-bold text-[#0056D2] dark:text-blue-400">Ajukan Dispensasi Siswa</h1>
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 sm:text-3xl">
+          Ajukan Dispensasi Siswa
+        </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
           Ajukan dispensasi untuk keringanan atau penyesuaian tagihan siswa.
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className={`${CARD} p-5 sm:p-8`}>
-        {loading ? (
-          <div className="flex h-40 items-center justify-center">
-            <Spinner size={32} />
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* BAGIAN 1: INFORMASI SISWA */}
+        <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <div className="mb-4 flex items-center gap-3">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-pospay text-sm font-bold text-white dark:bg-blue-600">
+              1
+            </span>
+            <h2 className="text-base font-bold text-slate-800 dark:text-slate-100">
+              Informasi Siswa
+            </h2>
           </div>
-        ) : (
-          <div className="space-y-10">
-            {/* Section 1 */}
-            <section>
-              <SectionBadge num={1} title="Informasi Siswa" />
+
+          {loadingProfile ? (
+            <div className="flex h-32 items-center justify-center">
+              <Spinner size={32} />
+            </div>
+          ) : (
+            <div className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
-                  <FieldLabel>Nama Siswa</FieldLabel>
-                  <div className="relative">
-                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
-                      <Icon.User width={16} height={16} />
-                    </span>
-                    <input type="text" readOnly value={displayName} className={`${READONLY} pl-9`} />
+                  <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Nama Siswa
+                  </label>
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    <Icon.User width={16} height={16} className="text-slate-400" />
+                    <span className="truncate">{student.fullName}</span>
                   </div>
                 </div>
                 <div>
-                  <FieldLabel>NIS</FieldLabel>
-                  <input type="text" readOnly value={nis} className={READONLY} />
+                  <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    NIS
+                  </label>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-mono font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    {student.nis}
+                  </div>
                 </div>
                 <div>
-                  <FieldLabel>Kelas</FieldLabel>
-                  <input type="text" readOnly value={classLabel} className={READONLY} />
+                  <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Kelas
+                  </label>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    {student.className}
+                  </div>
                 </div>
               </div>
-              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+              {/* Grid Form Orang Tua & No HP */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
-                  <FieldLabel>Nama Orang Tua/Wali</FieldLabel>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    Nama Orang Tua/Wali
+                  </label>
                   <input
                     type="text"
-                    value={form.parentName}
-                    onChange={set('parentName')}
+                    required
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-pospay dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                     placeholder="Masukkan nama orang tua/wali"
-                    className={INPUT}
+                    value={form.parentName}
+                    onChange={(e) => setForm({ ...form, parentName: e.target.value })}
                   />
                 </div>
                 <div>
-                  <FieldLabel>Hubungan</FieldLabel>
-                  <div className="relative">
-                    <select value={form.relation} onChange={set('relation')} className={`${INPUT} appearance-none pr-9`}>
-                      <option value="">Pilih hubungan</option>
-                      {HUBUNGAN_OPTIONS.map((h) => (
-                        <option key={h} value={h}>{h}</option>
-                      ))}
-                    </select>
-                    <Icon.ChevronRight width={16} height={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rotate-90 text-slate-400" />
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* Section 2 */}
-            <section>
-              <SectionBadge num={2} title="Informasi Dispensasi" />
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <FieldLabel>Jenis Dispensasi</FieldLabel>
-                  <div className="relative">
-                    <select value={form.dispType} onChange={set('dispType')} className={`${INPUT} appearance-none pr-9`}>
-                      {JENIS_DISPENSASI.map((j) => (
-                        <option key={j.value} value={j.value}>{j.label}</option>
-                      ))}
-                    </select>
-                    <Icon.ChevronRight width={16} height={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rotate-90 text-slate-400" />
-                  </div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    Hubungan
+                  </label>
+                  <select
+                    required
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-pospay dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    value={form.parentRelation}
+                    onChange={(e) => setForm({ ...form, parentRelation: e.target.value })}
+                  >
+                    <option value="">Pilih hubungan</option>
+                    <option value="Ayah">Ayah</option>
+                    <option value="Ibu">Ibu</option>
+                    <option value="Wali">Wali</option>
+                  </select>
                 </div>
                 <div>
-                  <FieldLabel hint="Pilih tagihan yang ingin diajukan dispensasi.">Tagihan yang Diajukan</FieldLabel>
-                  <div className="relative">
-                    <select value={form.billId} onChange={set('billId')} className={`${INPUT} appearance-none pr-9`}>
-                      <option value="">Belum ada tagihan tersedia</option>
-                    </select>
-                    <Icon.ChevronRight width={16} height={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rotate-90 text-slate-400" />
-                  </div>
-                </div>
-              </div>
-              <div className="mt-4">
-                <FieldLabel hint="Masukkan jumlah keringanan yang diajukan.">Jumlah yang Diajukan</FieldLabel>
-                <div className="relative max-w-xs">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-slate-500">Rp</span>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    No. HP Orang Tua/Wali
+                  </label>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    value={form.amount}
-                    onChange={set('amount')}
-                    placeholder="0"
-                    className={`${INPUT} pl-10`}
+                    required
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-pospay dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    placeholder="Contoh: 081234567890"
+                    value={form.parentPhone}
+                    onChange={(e) => setForm({ ...form, parentPhone: e.target.value.replace(/\D/g, '') })}
                   />
                 </div>
               </div>
-              <div className="mt-4">
-                <FieldLabel>Alasan Pengajuan</FieldLabel>
-                <textarea
-                  value={form.reason}
-                  onChange={set('reason')}
-                  maxLength={500}
-                  rows={4}
-                  placeholder="Jelaskan alasan pengajuan dispensasi..."
-                  className={`${INPUT} resize-none`}
-                />
-                <p className="mt-1 text-right text-xs text-slate-400 dark:text-slate-500">{reasonLen}/500</p>
-              </div>
-            </section>
+            </div>
+          )}
+        </div>
 
-            {/* Section 3 */}
-            <section>
-              <SectionBadge num={3} title="Persetujuan Orang Tua/Wali" />
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                <div className="rounded-xl border border-sky-200 bg-sky-50 p-4 dark:border-sky-800 dark:bg-sky-950/40">
-                  <p className="text-sm text-sky-900 dark:text-sky-200">
-                    <span className="font-semibold">Nama:</span>{' '}
-                    <span className="text-slate-500 dark:text-slate-400">{form.parentName || '—'}</span>
-                  </p>
-                  <p className="mt-2 text-sm text-sky-900 dark:text-sky-200">
-                    <span className="font-semibold">No. HP:</span>{' '}
-                    <span className="text-slate-500 dark:text-slate-400">—</span>
-                  </p>
-                  <p className="mt-2 text-sm text-sky-900 dark:text-sky-200">
-                    <span className="font-semibold">Email:</span>{' '}
-                    <span className="text-slate-500 dark:text-slate-400">—</span>
-                  </p>
-                </div>
-                <div>
-                  <p className="mb-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                    Menyatakan bahwa informasi yang saya berikan adalah benar dan saya mengajukan dispensasi ini dengan penuh tanggung jawab.
-                  </p>
-                  <FieldLabel>Tanda Tangan Digital</FieldLabel>
-                  <div className="flex min-h-[140px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/80 dark:border-slate-600 dark:bg-slate-800/50">
-                    <Icon.User width={28} height={28} className="mb-2 text-slate-300 dark:text-slate-600" />
-                    <p className="text-center text-xs text-slate-400 dark:text-slate-500">
-                      Silakan tanda tangan Anda di area di atas menggunakan mouse, trackpad, atau layar sentuh.
-                    </p>
-                    <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">
-                      (Tersedia setelah integrasi CRUD selesai)
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled
-                    className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 dark:text-slate-500"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-                      <path d="M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
-                      <path d="M3 21v-5h5" />
-                    </svg>
-                    Ulangi Tanda Tangan
-                  </button>
-                </div>
-              </div>
-            </section>
+        {/* BAGIAN 2: INFORMASI DISPENSASI */}
+        <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <div className="mb-4 flex items-center gap-3">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-pospay text-sm font-bold text-white dark:bg-blue-600">
+              2
+            </span>
+            <h2 className="text-base font-bold text-slate-800 dark:text-slate-100">
+              Informasi Dispensasi
+            </h2>
           </div>
-        )}
 
-        <div className="mt-10 flex flex-col gap-4 border-t border-slate-100 pt-6 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700">
-          <p className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <Icon.Shield width={16} height={16} className="shrink-0 text-[#0056D2] dark:text-blue-400" />
-            Data pengajuan dispensasi akan diverifikasi oleh pihak sekolah.
-          </p>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <button
-              type="button"
-              onClick={() => navigate('/tagihan')}
-              className="rounded-lg border-2 border-[#0056D2] px-6 py-2.5 text-sm font-semibold text-[#0056D2] hover:bg-blue-50 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-950/40"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0056D2] px-6 py-2.5 text-sm font-semibold text-white shadow-md hover:bg-[#004BB8] dark:bg-blue-600 dark:hover:bg-blue-500"
-            >
-              <Icon.Send width={18} height={18} />
-              Kirim Pengajuan
-            </button>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                Jenis Dispensasi
+              </label>
+              <select
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-pospay dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                value={form.dispensationType}
+                onChange={(e) => setForm({ ...form, dispensationType: e.target.value })}
+              >
+                <option value="Keringanan Tagihan">Keringanan Tagihan</option>
+                <option value="Penyesuaian Waktu">Penyesuaian Waktu Pembayaran</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                Tagihan yang Diajukan
+              </label>
+              {loadingBills ? (
+                <div className="flex h-10 items-center px-3 text-xs text-slate-400">
+                  Memuat daftar tagihan baru...
+                </div>
+              ) : (
+                <select
+                  required
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-pospay dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  value={form.billId}
+                  onChange={(e) => setForm({ ...form, billId: e.target.value })}
+                >
+                  <option value="">
+                    {bills.length === 0 ? 'Belum ada tagihan tersedia' : 'Pilih tagihan yang ingin diajukan'}
+                  </option>
+                  {bills.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.title || b.feeType?.name || 'Tagihan'} - Rp {Number(b.remainingAmount || b.amount || 0).toLocaleString('id-ID')}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                Jumlah yang Diajukan (Rp)
+              </label>
+              <input
+                type="number"
+                required
+                min="1"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-pospay dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                placeholder="Masukkan jumlah nominal keringanan"
+                value={form.amount}
+                onChange={(e) => setForm({ ...form, amount: e.target.value })}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                Alasan Pengajuan
+              </label>
+              <textarea
+                required
+                rows={3}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-pospay dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                placeholder="Jelaskan alasan pengajuan dispensasi secara mendetail..."
+                value={form.reason}
+                onChange={(e) => setForm({ ...form, reason: e.target.value })}
+              />
+            </div>
           </div>
+        </div>
+
+        {/* Tombol Aksi */}
+        <div className="flex justify-end gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/tagihan')}
+            className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            disabled={submitting}
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            className="inline-flex items-center gap-2 rounded-xl bg-pospay px-6 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-pospay-700 disabled:opacity-50"
+            disabled={submitting}
+          >
+            {submitting ? (
+              <>
+                <Spinner size={16} className="text-white" /> Mengirim...
+              </>
+            ) : (
+              'Kirim Pengajuan'
+            )}
+          </button>
         </div>
       </form>
     </div>

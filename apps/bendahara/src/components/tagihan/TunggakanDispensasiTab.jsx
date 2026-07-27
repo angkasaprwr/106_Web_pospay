@@ -4,6 +4,7 @@ import { useToast } from '../../context/ToastContext';
 import { Spinner, Modal, EmptyState, Field, ConfirmDialog } from '../ui';
 import { Icon } from '../Icons';
 import { formatIDR, formatDate, formatDateTime } from '../../lib/format';
+import { deleteOnce } from '../../lib/deleteOnce';
 import {
   TagihanPagination,
   dispensationStatusBadge,
@@ -70,13 +71,36 @@ export default function TunggakanDispensasiTab({ onStatsChange }) {
   const [acting, setActing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [students, setStudents] = useState([]);
+  const [bills, setBills] = useState([]);
+  const [creating, setCreating] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    studentId: '',
+    billId: '',
+    type: 'POSTPONE',
+    reason: '',
+    amount: '',
+    newDueDate: '',
+  });
+  const [attachmentFile, setAttachmentFile] = useState(null);
 
   const loadArrears = useCallback(async () => {
     try {
       const { data } = await api.get('/bills?limit=1000');
       setArrearsMap(buildArrearsMap(data.data));
+      setBills(data.data || []);
       const periodSet = new Set(data.data.map((b) => b.period).filter(Boolean));
       setPeriods(Array.from(periodSet));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const loadStudents = useCallback(async () => {
+    try {
+      const { data } = await api.get('/students?limit=100');
+      setStudents(data.data || []);
     } catch {
       /* ignore */
     }
@@ -109,8 +133,9 @@ export default function TunggakanDispensasiTab({ onStatsChange }) {
 
   useEffect(() => {
     loadArrears();
+    loadStudents();
     api.get('/masterdata/academic-years').then(({ data }) => setYears(data.data)).catch(() => {});
-  }, [loadArrears]);
+  }, [loadArrears, loadStudents]);
 
   useEffect(() => {
     load();
@@ -191,7 +216,9 @@ export default function TunggakanDispensasiTab({ onStatsChange }) {
     if (!confirmDelete) return;
     setDeleting(true);
     try {
-      await api.delete(`/dispensations/${confirmDelete.id}`);
+      await deleteOnce(`dispensation:${confirmDelete.id}`, async () => {
+        await api.delete(`/dispensations/${confirmDelete.id}`);
+      });
       toast.success('Data dispensasi dihapus permanen');
       setConfirmDelete(null);
       if (detail?.id === confirmDelete.id) setDetail(null);
@@ -214,6 +241,51 @@ export default function TunggakanDispensasiTab({ onStatsChange }) {
     exportDispensationsCsv(allItems, arrearsMap);
     setExportOpen(false);
     toast.success('Data diekspor (format CSV, dapat dibuka di Excel/PDF viewer)');
+  };
+
+  const studentBills = bills
+    .filter((b) => ARREAR_STATUSES.includes(b.status))
+    .filter((b) => (createForm.studentId ? (b.studentId || b.student?.id) === createForm.studentId : true));
+  const selectedStudent = students.find((s) => s.id === createForm.studentId);
+  const selectedBill = studentBills.find((b) => b.id === createForm.billId);
+
+  const submitCreate = async () => {
+    if (!createForm.studentId) {
+      toast.error('Pilih siswa terlebih dahulu');
+      return;
+    }
+    if ((createForm.reason || '').trim().length < 5) {
+      toast.error('Alasan dispensasi minimal 5 karakter');
+      return;
+    }
+
+    setCreating(true);
+    try {
+      const fd = new FormData();
+      fd.append('studentId', createForm.studentId);
+      if (createForm.billId) fd.append('billId', createForm.billId);
+      fd.append('type', createForm.type);
+      fd.append('reason', createForm.reason);
+      if (createForm.amount !== '') fd.append('amount', String(createForm.amount));
+      if (createForm.newDueDate) fd.append('newDueDate', createForm.newDueDate);
+      if (attachmentFile) fd.append('attachment', attachmentFile);
+
+      await api.post('/dispensations', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      toast.success('Pengajuan dispensasi berhasil ditambahkan');
+      setCreateOpen(false);
+      setCreateForm({ studentId: '', billId: '', type: 'POSTPONE', reason: '', amount: '', newDueDate: '' });
+      setAttachmentFile(null);
+      await load();
+      await loadArrears();
+      onStatsChange?.();
+    } catch (e) {
+      toast.error(apiError(e));
+    } finally {
+      setCreating(false);
+    }
   };
 
   const applyFilter = () => {
@@ -292,6 +364,14 @@ export default function TunggakanDispensasiTab({ onStatsChange }) {
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" /></svg>
               Filter
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-pospay px-3 py-2 text-sm font-medium text-white hover:opacity-90"
+            >
+              <Icon.Plus width={16} height={16} />
+              Tambah Dispensasi
             </button>
             <div className="relative" ref={exportRef}>
               <button
@@ -431,6 +511,173 @@ export default function TunggakanDispensasiTab({ onStatsChange }) {
         message={`Hapus permanen pengajuan dispensasi${confirmDelete?.student?.fullName ? ` milik ${confirmDelete.student.fullName}` : ''}? Data tidak akan ditampilkan lagi.`}
         confirmText="Hapus Permanen"
       />
+
+      <Modal
+        open={createOpen}
+        onClose={() => !creating && setCreateOpen(false)}
+        title="Tambah Dispensasi"
+        size="xl"
+        footer={
+          <>
+            <button type="button" className="btn-secondary" onClick={() => setCreateOpen(false)} disabled={creating}>Batal</button>
+            <button type="button" className="btn-primary" onClick={submitCreate} disabled={creating}>
+              {creating ? <Spinner size={16} className="text-white" /> : 'Ajukan Dispensasi'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4 text-sm">
+          <div className="rounded-2xl border border-blue-100 bg-blue-50/70 p-4 dark:border-blue-900/40 dark:bg-blue-950/30">
+            <div className="flex items-start gap-3">
+              <div className="rounded-xl bg-white p-2 text-pospay shadow-sm dark:bg-slate-900 dark:text-blue-300">
+                <Icon.Dispensation width={18} height={18} />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Form pengajuan dispensasi siswa</p>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Pilih siswa dari daftar, lengkapi jenis dispensasi, lalu ajukan. Semua pengajuan akan tersimpan ke tabel dispensasi dan muncul di daftar tunggakan.</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-[1.4fr_0.9fr]">
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+              <div className="grid gap-3 md:grid-cols-2">
+                <Field label="Siswa" required>
+                  <select
+                    className="input"
+                    value={createForm.studentId}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, studentId: e.target.value, billId: '' }))}
+                  >
+                    <option value="">Pilih siswa</option>
+                    {students.map((s) => (
+                      <option key={s.id} value={s.id}>{s.fullName} — {s.nis}</option>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field label="Tagihan yang diajukan">
+                  <select
+                    className="input"
+                    value={createForm.billId}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, billId: e.target.value }))}
+                  >
+                    <option value="">Pilih tagihan (opsional)</option>
+                    {studentBills.map((b) => (
+                      <option key={b.id} value={b.id}>{billDisplayName(b)} — {formatIDR(b.amount)}</option>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field label="Jenis Dispensasi" required>
+                  <select
+                    className="input"
+                    value={createForm.type}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, type: e.target.value, amount: '', newDueDate: '' }))}
+                  >
+                    <option value="WAIVER">Pembebasan</option>
+                    <option value="DISCOUNT">Potongan</option>
+                    <option value="POSTPONE">Penundaan</option>
+                  </select>
+                </Field>
+
+                <Field label="Lampiran (opsional)">
+                  <label className="flex h-[42px] cursor-pointer items-center justify-between rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 text-sm text-slate-600 transition hover:border-pospay/50 hover:bg-pospay/5 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    <span className="truncate">{attachmentFile ? attachmentFile.name : 'Pilih file lampiran'}</span>
+                    <Icon.Upload width={16} height={16} />
+                    <input
+                      type="file"
+                      className="hidden"
+                      accept="image/*,.pdf"
+                      onChange={(e) => setAttachmentFile(e.target.files?.[0] || null)}
+                    />
+                  </label>
+                </Field>
+              </div>
+
+              <Field label="Alasan" required>
+                <textarea
+                  className="input"
+                  rows={4}
+                  value={createForm.reason}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, reason: e.target.value }))}
+                  placeholder="Jelaskan alasan pengajuan dispensasi..."
+                />
+              </Field>
+
+              <div className="grid gap-3 md:grid-cols-2">
+                {createForm.type === 'DISCOUNT' && (
+                  <Field label="Nominal potongan">
+                    <input
+                      type="number"
+                      className="input"
+                      min="0"
+                      value={createForm.amount}
+                      onChange={(e) => setCreateForm((f) => ({ ...f, amount: e.target.value }))}
+                      placeholder="0"
+                    />
+                  </Field>
+                )}
+
+                {createForm.type === 'POSTPONE' && (
+                  <Field label="Tanggal kesanggupan bayar">
+                    <input
+                      type="date"
+                      className="input"
+                      value={createForm.newDueDate}
+                      onChange={(e) => setCreateForm((f) => ({ ...f, newDueDate: e.target.value }))}
+                    />
+                  </Field>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+              <div className="rounded-2xl bg-white p-4 shadow-sm dark:bg-slate-950">
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Ringkasan pengajuan</p>
+                <div className="mt-3 space-y-3 text-sm text-slate-700 dark:text-slate-300">
+                  <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800">
+                    <p className="text-[13px] text-slate-500">Nama Siswa</p>
+                    <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">{selectedStudent?.fullName || '-'}</p>
+                  </div>
+
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800">
+                      <p className="text-[12px] text-slate-500">NIS</p>
+                      <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">{selectedStudent?.nis || '-'}</p>
+                    </div>
+                    <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800">
+                      <p className="text-[12px] text-slate-500">Kelas</p>
+                      <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">{selectedStudent?.schoolClass?.name || '-'}</p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800">
+                    <p className="text-[12px] text-slate-500">Jenis Dispensasi</p>
+                    <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">{createForm.type === 'WAIVER' ? 'Pembebasan' : createForm.type === 'DISCOUNT' ? 'Potongan' : 'Penundaan'}</p>
+                  </div>
+
+                  <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800">
+                    <p className="text-[12px] text-slate-500">Tagihan Terpilih</p>
+                    <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">{selectedBill ? billDisplayName(selectedBill) : 'Belum ada tagihan dipilih'}</p>
+                    {selectedBill && <p className="text-xs text-slate-500 dark:text-slate-400">{formatIDR(selectedBill.amount)} • {selectedBill.status}</p>}
+                  </div>
+
+                  <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800">
+                    <p className="text-[12px] text-slate-500">Jumlah tunggakan</p>
+                    <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">{formatIDR(arrearsMap[createForm.studentId]?.amount || 0)}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{arrearsMap[createForm.studentId]?.count || 0} tagihan</p>
+                  </div>
+
+                  <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800">
+                    <p className="text-[12px] text-slate-500">Lampiran</p>
+                    <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">{attachmentFile ? attachmentFile.name : 'Tidak ada file'}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={!!detail || detailLoading}

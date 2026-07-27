@@ -6,6 +6,7 @@ const {
   createStudentSchema,
   updateStudentSchema,
   listStudentSchema,
+  lookupNisnSchema,
   resetPasswordSchema,
 } = require('./student.validation');
 
@@ -14,6 +15,7 @@ const router = Router();
 router.use(authenticate, authorize('BENDAHARA'));
 
 router.get('/next-nis', controller.nextNis);
+router.get('/lookup/nisn', validate({ query: lookupNisnSchema }), controller.lookupByNisn);
 router.get('/', validate({ query: listStudentSchema }), controller.list);
 router.post('/', validate({ body: createStudentSchema }), controller.create);
 router.get('/:id', controller.detail);

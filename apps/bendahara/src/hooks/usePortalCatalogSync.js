@@ -39,6 +39,7 @@ export function usePortalCatalogSync(onDataChange) {
 
   useSocket({
     'catalog:changed': refreshOnce,
+    'notification:changed': refreshOnce,
     'bill:created': refreshOnce,
     'bill:updated': refreshOnce,
     'payment:updated': refreshOnce,

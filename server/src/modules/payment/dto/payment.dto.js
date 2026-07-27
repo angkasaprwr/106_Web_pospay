@@ -4,7 +4,15 @@ const { logger } = require('../../../utils/logger');
 
 function sanitizeMethodForPortal(method) {
   if (!method) return method;
-  const { midtransServerKey, midtransClientKey, ...safe } = method;
+  const {
+    midtransServerKey,
+    midtransClientKey,
+    accountNo,
+    accountName,
+    merchantId,
+    callbackUrl,
+    ...safe
+  } = method;
   return safe;
 }
 
@@ -62,22 +70,28 @@ async function renderEmvQrisDataUrl(qrString) {
  * JANGAN generate dari order_id / snap_token / redirect_url / invoice.
  */
 async function resolveQrDisplayUrl(qrUrl, qrString, options = {}) {
-  const { serverKey } = options;
+  const { serverKey, preferDataUrl = false } = options;
 
-  if (isInvalidQrisSource(qrString) && !isEmvQrisString(qrString)) {
+  if (qrString && isInvalidQrisSource(qrString) && !isEmvQrisString(qrString)) {
     logger.error('QRIS Loaded REJECTED: sumber QR bukan Midtrans EMV', {
       prefix: String(qrString || '').slice(0, 24),
     });
     // jangan render payload palsu
   }
 
-  // 1) Image URL resmi Midtrans (prioritas utama)
+  // 1) Image URL resmi Midtrans (prioritas utama).
+  // Midtrans menganjurkan URL ini langsung dipakai di <img>, dan Sandbox QRIS
+  // Simulator membutuhkan URL gambar tersebut untuk fitur "Scan QR".
   if (qrUrl && (qrUrl.startsWith('data:') || qrUrl.startsWith('/'))) {
     logger.info('QRIS Loaded from data/local url');
     return qrUrl;
   }
 
   if (qrUrl && /^https?:\/\//i.test(qrUrl) && !qrUrl.includes('midtrans.com/snap/v')) {
+    if (!preferDataUrl) {
+      logger.info('QRIS Loaded from Midtrans image URL');
+      return qrUrl;
+    }
     try {
       const dataUrl = await fetchMidtransQrImage(qrUrl, serverKey);
       if (dataUrl) {
@@ -89,8 +103,11 @@ async function resolveQrDisplayUrl(qrUrl, qrString, options = {}) {
         logger.info('QRIS Loaded: passthrough Midtrans qr_url');
         return qrUrl;
       }
+      logger.warn('QRIS Loaded: fetch Midtrans qr_url gagal, fallback ke URL langsung');
+      return qrUrl;
     } catch (e) {
       logger.warn('QRIS Loaded: gagal fetch Midtrans qr_url', e.message);
+      return qrUrl;
     }
   }
 
@@ -124,12 +141,16 @@ async function formatPaymentStatusResponse(payment, options = {}) {
     : null;
   const snapToken = storedSnapToken || legacySnapFromQr;
   const sandboxLocal = String(payment.transactionId || '').startsWith('sandbox-local-')
-    || isInvalidQrisSource(payment.qrString);
+    || payment.qrString && isInvalidQrisSource(payment.qrString);
   const emv = isEmvQrisString(payment.qrString);
 
   // Jangan tampilkan Snap sebagai QR scannable — hanya EMV Midtrans
-  const qr_url = (emv || (payment.qrUrl && !String(payment.qrUrl).includes('/snap/')))
-    ? await resolveQrDisplayUrl(payment.qrUrl, payment.qrString, { serverKey })
+  const hasQr =
+    Boolean(payment.qrUrl) ||
+    isEmvQrisString(payment.qrString);
+  
+  const qr_url = hasQr
+    ? await resolveQrDisplayUrl(payment.qrUrl, payment.qrString, { serverKey, preferDataUrl: true })
     : null;
   const method = sanitizeMethodForPortal(payment.paymentMethod);
 
@@ -150,7 +171,7 @@ async function formatPaymentStatusResponse(payment, options = {}) {
     logger.info('Payment Expired', { orderId: payment.orderId, expiryTime: payment.expiryTime });
   }
 
-  const scannable = emv && !sandboxLocal && !expired;
+  const scannable = Boolean(qr_url) && !sandboxLocal && !expired;
 
   const statusPaid = payment.status === 'VERIFIED' ? 'PAID' : payment.status;
   const midStatus = String(payment.midtransStatus || '').toUpperCase();
@@ -158,7 +179,7 @@ async function formatPaymentStatusResponse(payment, options = {}) {
     ? 'EXPIRED'
     : (midStatus === 'EXPIRED' || midStatus === 'CANCELLED' ? midStatus : statusPaid);
 
-  if (emv && qr_url) {
+  if ( qr_url) {
     logger.info('QRIS Loaded', { orderId: payment.orderId, scannable, expired });
   }
 
@@ -176,11 +197,12 @@ async function formatPaymentStatusResponse(payment, options = {}) {
     amount: toNumber(payment.amount),
     gross_amount: toNumber(payment.amount),
     channel: payment.channel,
-    payment_type: payment.paymentType || payment.channel,
+    payment_type: payment.paymentType === 'QRIS_MIDTRANS' ? 'qris' : payment.paymentType || payment.channel,
     payment_method_label: method?.name || payment.channel,
     qr_string: emv ? payment.qrString : null,
     qr_url: qr_url || (emv ? payment.qrUrl : null),
     qrDataUrl: qr_url,
+    midtrans_qr_image_url: /^https?:\/\//i.test(String(payment.qrUrl || '')) ? payment.qrUrl : null,
     scannable,
     expired,
     // snap_token disimpan untuk opsional Snap UI — QR tampilan tetap dari EMV/qr_url Midtrans
@@ -191,7 +213,7 @@ async function formatPaymentStatusResponse(payment, options = {}) {
     midtrans_client_key: clientKey,
     midtrans_is_production: isProduction,
     enabled_payments: ['qris', 'gopay', 'shopeepay', 'bank_transfer'],
-    display_mode: emv ? 'qris_image' : (sandboxLocal ? 'demo' : 'none'),
+    display_mode: qr_url ? 'qris_image' : (sandboxLocal ? 'demo' : 'none'),
     midtrans_channel_inactive: channelInactive,
     midtrans_hint: !emv
       ? 'QRIS harus dari Midtrans (qr_string EMV / qr_url). Buat QR ulang.'
@@ -214,16 +236,14 @@ async function formatPaymentStatusResponse(payment, options = {}) {
     school_account: method
       ? {
           bank: 'BNI',
-          accountNo: method.accountNo || '6513009817',
           accountName: method.accountName || 'PAPK SMP PUSPONEGORO BREBES',
         }
       : {
           bank: 'BNI',
-          accountNo: '6513009817',
           accountName: 'PAPK SMP PUSPONEGORO BREBES',
         },
     sandbox_local: sandboxLocal,
-    midtrans_simulator_url: !isProduction && emv
+    midtrans_simulator_url: !isProduction && qr_url
       ? 'https://simulator.sandbox.midtrans.com/openapi/qris/index'
       : null,
   };

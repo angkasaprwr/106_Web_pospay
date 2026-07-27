@@ -33,18 +33,30 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
+      
       <Route path="/" element={<Protected><Layout /></Protected>}>
         <Route index element={<Dashboard />} />
-        <Route path="tagihan" element={<Bills />} />
-        <Route path="tagihan/dispensasi" element={<DispensationApply />} />
-        <Route path="tagihan/konfirmasi" element={<BillConfirm />} />
-        <Route path="tagihan/:id" element={<BillDetail />} />
+        
+        {/* PERBAIKAN: Gunakan blok rute bersarang (Nested Route) khusus untuk Tagihan */}
+        <Route path="tagihan">
+          {/* Rute utama /tagihan */}
+          <Route index element={<Bills />} />
+          
+          {/* Sub-rute spesifik (HARUS di atas :id) */}
+          <Route path="dispensasi" element={<DispensationApply />} />
+          <Route path="konfirmasi" element={<BillConfirm />} />
+          
+          {/* Sub-rute dinamis */}
+          <Route path=":id" element={<BillDetail />} />
+        </Route>
+        
         <Route path="pembayaran-berhasil" element={<PaymentSuccess />} />
         <Route path="riwayat" element={<History />} />
         <Route path="bantuan" element={<Help />} />
         <Route path="profil" element={<Profile />} />
         <Route path="pengaturan" element={<Settings />} />
       </Route>
+      
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

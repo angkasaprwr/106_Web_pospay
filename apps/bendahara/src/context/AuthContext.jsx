@@ -39,7 +39,7 @@ export function AuthProvider({ children }) {
   }, [loadProfile]);
 
   const login = async (username, password) => {
-    const { data } = await api.post('/auth/login', { username, password });
+    const { data } = await api.post('/auth/login', { username: String(username || '').trim(), password });
     if (data.data.user.role !== 'BENDAHARA') {
       throw new Error('Akun ini bukan akun bendahara. Gunakan aplikasi siswa.');
     }

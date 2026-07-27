@@ -122,8 +122,8 @@ export function apiError(err, fallback = 'Terjadi kesalahan') {
 /** Cek koneksi API (via proxy Vite /api/health) */
 export async function checkApiConnection() {
   try {
-    await api.get('/health', { timeout: 5000 });
-    return true;
+    const response = await fetch('/api/health', { credentials: 'include', cache: 'no-store' });
+    return response.ok;
   } catch {
     return false;
   }

@@ -131,13 +131,14 @@ export default function BillDetail() {
               {methods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </Field>
-          {pay.paymentMethodId && (() => { const m = methods.find((x) => x.id === pay.paymentMethodId); return m && (m.accountNo || m.instruction) ? (
-            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              {m.accountName && <p>a.n. {m.accountName}</p>}
-              {m.accountNo && <p className="font-mono">{m.accountNo}</p>}
-              {m.instruction && <p className="mt-1">{m.instruction}</p>}
-            </div>
-          ) : null; })()}
+          {pay.paymentMethodId && (() => {
+            const m = methods.find((x) => x.id === pay.paymentMethodId);
+            return m && m.instruction ? (
+              <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <p>{m.instruction}</p>
+              </div>
+            ) : null;
+          })()}
           <Field label="Upload Bukti Pembayaran">
             <input type="file" className="input" accept="image/*,application/pdf" onChange={(e) => setPay({ ...pay, proof: e.target.files[0] })} />
           </Field>

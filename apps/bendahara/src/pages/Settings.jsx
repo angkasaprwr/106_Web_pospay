@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, apiError } from '../lib/api';
 import { downloadFile } from '../lib/download';
 import { useToast } from '../context/ToastContext';
+import { usePortalCatalogSync } from '../hooks/usePortalCatalogSync';
 import { Spinner, Modal, Field, EmptyState, ConfirmDialog } from '../components/ui';
 import { Icon } from '../components/Icons';
 import { formatDateTime } from '../lib/format';
@@ -70,7 +71,12 @@ export default function Settings() {
       </div>
 
       {tab === 'school' && <SchoolProfile />}
-      {tab === 'users' && <Users />}
+      {tab === 'users' && (
+        <div className="space-y-6">
+          <Users />
+          <StudentAccounts />
+        </div>
+      )}
       {tab === 'methods' && <PaymentMethods />}
       {tab === 'backup' && <Backup />}
       {tab === 'security' && <Security />}
@@ -395,6 +401,10 @@ function Users() {
   const [form, setForm] = useState({ fullName: '', username: '', email: '', password: '' });
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(null);
+  const [studentAccounts, setStudentAccounts] = useState([]);
+  //const [isLoadingAccounts, setIsLoadingAccounts] = useState(false);
+
+  // 2. Buat fungsi untuk mengambil data akun siswa dari API backend
 
   const load = async () => { try { const { data } = await api.get('/settings/users?role=BENDAHARA'); setItems(data.data); } catch (e) { toast.error(apiError(e)); } finally { setLoading(false); } };
   useEffect(() => { load(); }, []); // eslint-disable-line
@@ -427,40 +437,255 @@ function Users() {
   };
 
   return (
+    <>
+      <div className="card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <span className="font-semibold">Akun Bendahara</span>
+          <button className="btn-primary" onClick={openCreate}><Icon.Plus width={16} height={16} /> Tambah</button>
+        </div>
+        {loading ? <div className="flex h-40 items-center justify-center"><Spinner size={28} /></div> : (
+          <table className="table-base">
+            <thead><tr><th>Nama</th><th>Username</th><th>Email</th><th>Status</th><th className="text-right">Aksi</th></tr></thead>
+            <tbody>
+              {items.map((u) => (
+                <tr key={u.id}>
+                  <td className="font-medium">{u.fullName}</td>
+                  <td className="font-mono text-xs">{u.username}</td>
+                  <td className="text-sm">{u.email || '-'}</td>
+                  <td><span className={`badge ${u.isActive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-600'}`}>{u.isActive ? 'Aktif' : 'Nonaktif'}</span></td>
+                  <td className="text-right">
+                    <button onClick={() => openEdit(u)} className="btn-ghost rounded p-1.5"><Icon.Edit width={16} height={16} /></button>
+                    <button onClick={() => setConfirm(u)} className="btn-ghost rounded p-1.5 text-red-500"><Icon.Trash width={16} height={16} /></button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <Modal open={!!modal} onClose={() => setModal(null)} title={modal?.mode === 'create' ? 'Tambah Pengguna' : 'Edit Pengguna'} footer={<><button className="btn-secondary" onClick={() => setModal(null)}>Batal</button><button className="btn-primary" onClick={save} disabled={saving}>{saving ? <Spinner size={16} className="text-white" /> : 'Simpan'}</button></>}>
+          <div className="space-y-3">
+            <Field label="Nama Lengkap" required><input className="input" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></Field>
+            {modal?.mode === 'create' && <Field label="Username" required><input className="input" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>}
+            <Field label="Email"><input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+            <Field label={modal?.mode === 'create' ? 'Password' : 'Password Baru (opsional)'}><input type="password" className="input" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
+            {modal?.mode === 'edit' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} /> Akun aktif</label>}
+          </div>
+        </Modal>
+        <ConfirmDialog open={!!confirm} message={`Hapus pengguna ${confirm?.fullName}?`} onConfirm={del} onClose={() => setConfirm(null)} loading={saving} />
+      </div>
+    </>    
+  );
+}
+
+function StudentAccounts() {
+  const toast = useToast();
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  
+  // State untuk menangani Modal Edit dan Toggle
+  const [editModal, setEditModal] = useState(null);
+  const [editForm, setEditForm] = useState({ password: '', isActive: true });
+  const [confirmToggle, setConfirmToggle] = useState(null);
+
+  const load = async ({ silent } = {}) => {
+    if (!silent) setLoading(true);
+    try {
+      const { data } = await api.get('/settings/users?role=SISWA');
+      setItems(data.data);
+    } catch (e) {
+      if (!silent) toast.error(apiError(e));
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, []); // eslint-disable-line
+  usePortalCatalogSync(load);
+
+  // Membuka modal edit dan mengisi form dengan data saat ini
+  const openEdit = (user) => {
+    setEditForm({ password: '', isActive: user.isActive });
+    setEditModal(user);
+  };
+
+  // Menyimpan perubahan dari Modal Edit (Password Baru & Status)
+  const handleSaveEdit = async () => {
+    if (saving || !editModal) return;
+    setSaving(true);
+    try {
+      const payload = { isActive: editForm.isActive };
+      if (editForm.password) {
+        payload.password = editForm.password; // Hanya dikirim jika diisi
+      }
+      
+      // Update ke tabel users berdasarkan ID
+      await api.patch(`/settings/users/${editModal.id}`, payload);
+      
+      toast.success('Data akun siswa berhasil diperbarui');
+      setEditModal(null);
+      await load({ silent: true });
+    } catch (e) {
+      toast.error(apiError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Menyimpan perubahan dari Icon Mode Aktif/Nonaktif
+  const handleToggleAccount = async (user) => {
+    if (!user.student?.id) return;
+    setSaving(true);
+    try {
+      await api.post(`/students/${user.student.id}/toggle-account`, { isActive: !user.isActive });
+      toast.success(`Akun siswa ${user.isActive ? 'dinonaktifkan' : 'diaktifkan'}`);
+      setConfirmToggle(null);
+      await load({ silent: true });
+    } catch (e) {
+      toast.error(apiError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const accountStatus = (user) => (
+    <span className={`badge ${user.isActive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-600'}`}>
+      {user.isActive ? 'Aktif' : 'Nonaktif'}
+    </span>
+  );
+
+  return (
     <div className="card overflow-hidden">
       <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-        <span className="font-semibold">Akun Bendahara</span>
-        <button className="btn-primary" onClick={openCreate}><Icon.Plus width={16} height={16} /> Tambah</button>
+        <span className="font-semibold">Akun Siswa</span>
       </div>
-      {loading ? <div className="flex h-40 items-center justify-center"><Spinner size={28} /></div> : (
-        <table className="table-base">
-          <thead><tr><th>Nama</th><th>Username</th><th>Email</th><th>Status</th><th className="text-right">Aksi</th></tr></thead>
-          <tbody>
-            {items.map((u) => (
-              <tr key={u.id}>
-                <td className="font-medium">{u.fullName}</td>
-                <td className="font-mono text-xs">{u.username}</td>
-                <td className="text-sm">{u.email || '-'}</td>
-                <td><span className={`badge ${u.isActive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-600'}`}>{u.isActive ? 'Aktif' : 'Nonaktif'}</span></td>
-                <td className="text-right">
-                  <button onClick={() => openEdit(u)} className="btn-ghost rounded p-1.5"><Icon.Edit width={16} height={16} /></button>
-                  <button onClick={() => setConfirm(u)} className="btn-ghost rounded p-1.5 text-red-500"><Icon.Trash width={16} height={16} /></button>
-                </td>
+      
+      {loading ? (
+        <div className="flex h-40 items-center justify-center"><Spinner size={28} /></div>
+      ) : items.length === 0 ? (
+        <EmptyState
+          title="Belum ada akun siswa"
+          description="Data akun siswa akan tampil setelah siswa ditambahkan di menu Data Siswa."
+          icon={Icon.Students}
+        />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="table-base">
+            <thead>
+              <tr>
+                <th>Nama Siswa</th>
+                <th>Username</th>
+                <th>Status Akun</th>
+                <th>Dibuat</th>
+                <th className="text-right">Aksi</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <Modal open={!!modal} onClose={() => setModal(null)} title={modal?.mode === 'create' ? 'Tambah Pengguna' : 'Edit Pengguna'} footer={<><button className="btn-secondary" onClick={() => setModal(null)}>Batal</button><button className="btn-primary" onClick={save} disabled={saving}>{saving ? <Spinner size={16} className="text-white" /> : 'Simpan'}</button></>}>
-        <div className="space-y-3">
-          <Field label="Nama Lengkap" required><input className="input" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></Field>
-          {modal?.mode === 'create' && <Field label="Username" required><input className="input" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>}
-          <Field label="Email"><input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-          <Field label={modal?.mode === 'create' ? 'Password' : 'Password Baru (opsional)'}><input type="password" className="input" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
-          {modal?.mode === 'edit' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} /> Akun aktif</label>}
+            </thead>
+            <tbody>
+              {items.map((user) => (
+                <tr key={user.id}>
+                  <td className="font-medium">{user.student?.fullName || user.fullName}</td>
+                  <td className="font-mono text-xs">{user.username}</td>
+                  <td>{accountStatus(user)}</td>
+                  <td>{formatDateTime(user.createdAt)}</td>
+                  
+                  {/* Kolom Aksi dengan Icon */}
+                  <td className="text-right space-x-1 flex justify-end">
+                    
+                    {/* Icon Edit */}
+                    <button 
+                      type="button" 
+                      onClick={() => openEdit(user)} 
+                      className="btn-ghost rounded p-1.5 text-blue-600 hover:bg-blue-50" 
+                      title="Edit Akun"
+                    >
+                      <Icon.Edit width={16} height={16} />
+                    </button>
+                    
+                    {/* Icon Mode Aktif/Nonaktif */}
+                    <button
+                      type="button"
+                      onClick={() => setConfirmToggle(user)}
+                      className={`btn-ghost rounded p-1.5 ${user.isActive ? 'text-emerald-600 hover:bg-emerald-50' : 'text-red-500 hover:bg-red-50'}`}
+                      title={user.isActive ? 'Nonaktifkan akun' : 'Aktifkan akun'}
+                    >
+                      {/* Gunakan Icon.Power jika tersedia, atau sesuaikan dengan Icon library Anda */}
+                      <Icon.Power width={16} height={16} /> 
+                    </button>
+                    
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
+      )}
+
+      {/* Floating Card / Modal Edit */}
+      <Modal
+        open={!!editModal}
+        onClose={() => setEditModal(null)}
+        title="Edit Akun Siswa"
+        footer={
+          <>
+            <button type="button" className="btn-secondary" onClick={() => setEditModal(null)}>Batal</button>
+            <button type="button" className="btn-primary" onClick={handleSaveEdit} disabled={saving}>
+              {saving ? <Spinner size={16} className="text-white" /> : 'Simpan'}
+            </button>
+          </>
+        }
+      >
+        {editModal && (
+          <div className="space-y-4">
+            
+            {/* Informasi Read-Only */}
+            <div className="grid gap-3 sm:grid-cols-2 mb-2 rounded-lg bg-slate-50 p-3 dark:bg-slate-800">
+              <div>
+                <p className="text-xs text-slate-500">Nama Siswa</p>
+                <p className="font-medium">{editModal.student?.fullName || editModal.fullName}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Username</p>
+                <p className="font-medium">{editModal.username}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Dibuat Pada</p>
+                <p className="font-medium">{formatDateTime(editModal.createdAt)}</p>
+              </div>
+            </div>
+
+            {/* Input Edit */}
+            <Field label="Password Baru (Opsional)">
+              <input 
+                type="password" 
+                className="input" 
+                placeholder="Kosongkan jika tidak ingin diubah"
+                value={editForm.password} 
+                onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} 
+              />
+            </Field>
+
+            <label className="flex items-center gap-2 text-sm mt-2">
+              <input 
+                type="checkbox" 
+                checked={editForm.isActive} 
+                onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })} 
+              /> 
+              <span className="font-medium">Akun Aktif</span> (Hilangkan centang untuk menonaktifkan)
+            </label>
+            
+          </div>
+        )}
       </Modal>
-      <ConfirmDialog open={!!confirm} message={`Hapus pengguna ${confirm?.fullName}?`} onConfirm={del} onClose={() => setConfirm(null)} loading={saving} />
+
+      {/* Dialog Konfirmasi Mode Aktif/Nonaktif */}
+      <ConfirmDialog
+        open={!!confirmToggle}
+        title={confirmToggle?.isActive ? 'Nonaktifkan Akun Siswa' : 'Aktifkan Akun Siswa'}
+        message={`Apakah Anda yakin ingin ${confirmToggle?.isActive ? 'menonaktifkan' : 'mengaktifkan'} akun siswa ${confirmToggle?.student?.fullName || confirmToggle?.fullName}? Akun yang nonaktif tidak akan bisa digunakan untuk login.`}
+        onConfirm={() => handleToggleAccount(confirmToggle)}
+        onClose={() => setConfirmToggle(null)}
+        loading={saving}
+      />
     </div>
   );
 }

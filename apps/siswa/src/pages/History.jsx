@@ -6,6 +6,7 @@ import { usePortalCatalogSync } from '../hooks/usePortalCatalogSync';
 import { Icon } from '../components/Icons';
 import { Spinner } from '../components/ui';
 import { formatIDR, formatDateTime, PAYMENT_STATUS } from '../lib/format';
+import { YEAR_OPTIONS } from '../lib/yearOptions';
 
 const CARD = 'rounded-2xl border border-slate-100 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900';
 
@@ -19,7 +20,6 @@ const STATUS_OPTIONS = [
 const TABLE_HEADERS = ['Tanggal', 'Tagihan', 'Nominal', 'Status', 'Aksi'];
 
 const currentYear = new Date().getFullYear();
-const YEAR_OPTIONS = [currentYear, currentYear - 1, currentYear - 2].map(String);
 
 function FilterSelect({ label, value, onChange, options }) {
   return (

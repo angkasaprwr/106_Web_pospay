@@ -1,0 +1,10 @@
+This folder contains a generated Prisma migration note documenting schema changes for idempotency protections.
+
+If you apply database migrations, add a Prisma migration that includes:
+- UNIQUE index on PaymentTransaction(transactionId)
+- UNIQUE index on PaymentWebhook(paymentId, orderId, eventType)
+
+Use:
+  npx prisma migrate dev --name add_idempotency_constraints
+
+Or if not migrating immediately, ensure the database supports the same unique constraints manually.

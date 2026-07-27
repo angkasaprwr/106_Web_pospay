@@ -10,6 +10,7 @@
   ],
   "scripts": {
     "dev:server": "npm --workspace server run dev",
+    "dev:midtrans-tunnel": "node server/scripts/start-midtrans-tunnel.js",
     "dev:bendahara": "npm --workspace apps/bendahara run dev",
     "dev:siswa": "npm --workspace apps/siswa run dev",
     "dev:all": "bash scripts/start-pospay-dev.sh",
@@ -26,5 +27,8 @@
   "engines": {
     "node": ">=18.0.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "localtunnel": "^2.0.2"
+  }
 }

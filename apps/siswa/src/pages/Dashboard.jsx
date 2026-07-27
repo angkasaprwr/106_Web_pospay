@@ -5,47 +5,18 @@ import { useAuth } from '../context/AuthContext';
 import { Icon } from '../components/Icons';
 import { Spinner } from '../components/ui';
 import { formatDateTime } from '../lib/format';
-
-const BILL_NOTIFICATION_TYPES = new Set(['BILL_UNPAID_REMINDER', 'REMINDER']);
-
-const FINANCE_STATS = [
-  {
-    label: 'Total Tagihan',
-    value: '—',
-    valueColor: 'text-[#0056D2] dark:text-blue-400',
-    icon: Icon.Bills,
-    iconBg: 'bg-blue-50 dark:bg-blue-950/60',
-    iconColor: 'text-[#0056D2] dark:text-blue-400',
-  },
-  {
-    label: 'Sudah Dibayar',
-    value: '—',
-    valueColor: 'text-[#28A745] dark:text-emerald-400',
-    icon: Icon.CheckCircle,
-    iconBg: 'bg-emerald-50 dark:bg-emerald-950/60',
-    iconColor: 'text-[#28A745] dark:text-emerald-400',
-  },
-  {
-    label: 'Belum Dibayar',
-    value: '—',
-    valueColor: 'text-[#FD7E14] dark:text-orange-400',
-    icon: Icon.Clock,
-    iconBg: 'bg-orange-50 dark:bg-orange-950/50',
-    iconColor: 'text-[#FD7E14] dark:text-orange-400',
-  },
-  {
-    label: 'Tunggakan',
-    value: '—',
-    valueColor: 'text-[#DC3545] dark:text-red-400',
-    icon: Icon.Warning,
-    iconBg: 'bg-red-50 dark:bg-red-950/50',
-    iconColor: 'text-[#DC3545] dark:text-red-400',
-  },
-];
+import { usePortalCatalogSync } from '../hooks/usePortalCatalogSync';
 
 const WEEKDAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
 const CARD = 'rounded-2xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900';
+
+const DEFAULT_FINANCE_SUMMARY = {
+  totalTagihan: 0,
+  totalSudahDibayar: 0,
+  totalBelumDibayar: 0,
+  totalTunggakan: 0,
+};
 
 function formatClassLabel(name) {
   if (!name) return '—';
@@ -71,14 +42,18 @@ function MegaphoneIllustration() {
   );
 }
 
-function FinanceStatCard({ label, value, valueColor, icon: IconC, iconBg, iconColor }) {
+function FinanceStatCard({ label, value, valueColor, icon: IconC, iconBg, iconColor, loading }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col rounded-xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800/80">
       <div className={`mb-3 flex h-10 w-10 items-center justify-center rounded-xl ${iconBg}`}>
         <IconC width={20} height={20} className={iconColor} />
       </div>
       <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</p>
-      <p className={`mt-1 text-lg font-bold leading-tight ${valueColor}`}>{value}</p>
+      {loading ? (
+        <div className="mt-2 h-7 w-3/4 animate-pulse rounded-md bg-slate-200 dark:bg-slate-700" />
+      ) : (
+        <p className={`mt-1 text-lg font-bold leading-tight ${valueColor}`}>{value}</p>
+      )}
     </div>
   );
 }
@@ -134,18 +109,100 @@ export default function Dashboard() {
   const [profileLoading, setProfileLoading] = useState(true);
   const [announcements, setAnnouncements] = useState([]);
   const [announcementsLoading, setAnnouncementsLoading] = useState(true);
+  const [showAnnouncementsLoadingIndicator, setShowAnnouncementsLoadingIndicator] = useState(true);
+  const [announcementsError, setAnnouncementsError] = useState(null);
+  const [financeSummary, setFinanceSummary] = useState(DEFAULT_FINANCE_SUMMARY);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [showLoadingIndicator, setShowLoadingIndicator] = useState(true);
+  const [isSlowNetwork, setIsSlowNetwork] = useState(false);
+  const [summaryError, setSummaryError] = useState(null);
 
-  const loadAnnouncements = useCallback(async () => {
+  const loadAnnouncements = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setAnnouncementsLoading(true);
+      setAnnouncementsError(null);
+    }
+
+    const begin = Date.now();
     try {
-      const { data } = await api.get('/notifications?limit=10');
-      const items = (data.data || []).filter(
-        (n) => !n.type || BILL_NOTIFICATION_TYPES.has(n.type) || /tagihan/i.test(n.title || ''),
-      );
-      setAnnouncements(items.slice(0, 3));
-    } catch {
+      console.log('[Dashboard] Request API:', '/notifications?limit=10');
+      const response = await api.get('/notifications?limit=10', {
+        headers: { 'Cache-Control': 'no-cache' },
+      });
+      console.log('[Dashboard] Response status:', response.status);
+      console.log('[Dashboard] Response data:', response.data);
+
+      if (!response || response.status < 200 || response.status >= 300) {
+        throw new Error(`Unexpected HTTP status ${response?.status}`);
+      }
+
+      const payload = response.data;
+      const items = Array.isArray(payload.data) ? payload.data.slice() : [];
+      const sorted = items.sort((a, b) => {
+        const aDate = new Date(a.publishedAt || a.createdAt).getTime();
+        const bDate = new Date(b.publishedAt || b.createdAt).getTime();
+        return bDate - aDate;
+      });
+      console.log('[Dashboard] Sorted announcements by date:', sorted.map((n) => ({ id: n.id, date: n.publishedAt || n.createdAt })));
+      setAnnouncements(sorted);
+      console.log('[Dashboard] Saved announcements:', sorted.slice(0, 3));
+    } catch (error) {
+      console.error('[Dashboard] Failed fetching announcements:', error);
+      if (!silent) {
+        setAnnouncementsError(error?.message || 'Gagal memuat pengumuman terbaru.');
+      }
       setAnnouncements([]);
     } finally {
-      setAnnouncementsLoading(false);
+      if (!silent) setAnnouncementsLoading(false);
+    }
+  }, []);
+
+  const loadFinanceSummary = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setSummaryLoading(true);
+      setSummaryError(null);
+      setIsSlowNetwork(false);
+    }
+
+    const begin = Date.now();
+    try {
+      console.log('[Dashboard] Request API:', '/portal/dashboard');
+      const response = await api.get('/portal/dashboard', {
+        headers: { 'Cache-Control': 'no-cache' },
+      });
+      console.log('[Dashboard] Response status:', response.status);
+      console.log('[Dashboard] Response data:', response.data);
+
+      if (!response || response.status < 200 || response.status >= 300) {
+        throw new Error(`Unexpected HTTP status ${response?.status}`);
+      }
+
+      const payload = response.data;
+      if (!payload || payload.data == null) {
+        throw new Error('Response body is empty');
+      }
+
+      const summary = payload.data.summary || {};
+      const mapped = {
+        totalTagihan: Number(summary.totalBilled ?? 0),
+        totalSudahDibayar: Number(summary.totalPaid ?? 0),
+        totalBelumDibayar: Number(summary.totalOutstanding ?? 0),
+        totalTunggakan: Number(summary.overdueCount ?? 0),
+      };
+
+      setFinanceSummary(mapped);
+      console.log('[Dashboard] Saved financeSummary:', mapped);
+    } catch (error) {
+      console.error('[Dashboard] Failed fetching finance summary:', error);
+      if (!silent) {
+        setSummaryError(error?.message ?? 'Gagal memuat ringkasan keuangan');
+      }
+      setFinanceSummary(DEFAULT_FINANCE_SUMMARY);
+    } finally {
+      if (!silent) setSummaryLoading(false);
+      if (Date.now() - begin >= 2000) {
+        setIsSlowNetwork(true);
+      }
     }
   }, []);
 
@@ -159,6 +216,47 @@ export default function Dashboard() {
       .catch(() => {})
       .finally(() => setProfileLoading(false));
   }, []);
+
+  useEffect(() => {
+    loadFinanceSummary();
+  }, [loadFinanceSummary]);
+
+  useEffect(() => {
+    let timer = null;
+    if (summaryLoading) {
+      setShowLoadingIndicator(true);
+      timer = setTimeout(() => {
+        setShowLoadingIndicator(false);
+        if (summaryLoading) setIsSlowNetwork(true);
+      }, 2000);
+    } else {
+      setShowLoadingIndicator(false);
+    }
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [summaryLoading]);
+
+  useEffect(() => {
+    let timer = null;
+    if (announcementsLoading) {
+      setShowAnnouncementsLoadingIndicator(true);
+      timer = setTimeout(() => {
+        setShowAnnouncementsLoadingIndicator(false);
+      }, 2000);
+    } else {
+      setShowAnnouncementsLoadingIndicator(false);
+    }
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [announcementsLoading]);
+
+  const refreshDashboardData = useCallback(async ({ silent = false } = {}) => {
+    await Promise.allSettled([loadFinanceSummary({ silent }), loadAnnouncements({ silent })]);
+  }, [loadAnnouncements, loadFinanceSummary]);
+
+  usePortalCatalogSync(refreshDashboardData);
 
   const displayName = profile?.fullName || user?.fullName || '—';
   const classLabel = formatClassLabel(profile?.student?.schoolClass?.name);
@@ -183,9 +281,15 @@ export default function Dashboard() {
             </div>
             <div className="overflow-hidden rounded-2xl border border-violet-100 bg-gradient-to-br from-violet-50 via-purple-50/80 to-indigo-50 p-6 dark:border-violet-900/50 dark:from-violet-950/40 dark:via-purple-950/30 dark:to-indigo-950/40">
               {announcementsLoading ? (
-                <div className="flex h-32 items-center justify-center">
-                  <Spinner size={28} />
-                </div>
+                showAnnouncementsLoadingIndicator ? (
+                  <div className="flex h-32 items-center justify-center">
+                    <Spinner size={28} />
+                  </div>
+                ) : (
+                  <div className="flex h-32 items-center justify-center rounded-xl bg-white/80 text-sm text-slate-500 shadow-sm dark:bg-slate-900/80 dark:text-slate-400">
+                    Memuat pengumuman... harap tunggu.
+                  </div>
+                )
               ) : announcements.length === 0 ? (
                 <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
                   <MegaphoneIllustration />
@@ -194,7 +298,7 @@ export default function Dashboard() {
                       Pengumuman
                     </span>
                     <p className="mt-3 text-lg font-bold leading-snug text-pospay dark:text-blue-300">
-                      Belum ada pengumuman
+                      Belum ada pengumuman terbaru.
                     </p>
                     <p className="mt-2 flex items-center justify-center gap-1.5 text-sm text-slate-500 dark:text-slate-400 sm:justify-start">
                       <Icon.Clock width={15} height={15} />
@@ -204,29 +308,38 @@ export default function Dashboard() {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {announcements.map((n) => (
-                    <Link
+                  {announcements.slice(0, 3).map((n) => (
+                    <div
                       key={n.id}
-                      to="/tagihan"
-                      className="block rounded-xl border border-violet-200/80 bg-white/70 p-4 transition hover:border-violet-300 hover:shadow-sm dark:border-violet-800/50 dark:bg-slate-900/50 dark:hover:border-violet-700"
+                      className="rounded-xl border border-violet-200/80 bg-white/70 p-4 transition hover:border-violet-300 hover:shadow-sm dark:border-violet-800/50 dark:bg-slate-900/50 dark:hover:border-violet-700"
                     >
                       <div className="flex items-start gap-3">
                         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600 dark:bg-amber-900/50 dark:text-amber-400">
                           <Icon.Bell width={18} height={18} />
                         </span>
                         <div className="min-w-0 flex-1">
-                          <p className="font-bold text-slate-900 dark:text-slate-100">{n.title}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-bold text-slate-900 dark:text-slate-100">{n.title}</p>
+                            {n.status ? (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                {n.status === 'SENT' ? 'Aktif' : n.status}
+                              </span>
+                            ) : null}
+                          </div>
                           <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{n.body}</p>
                           <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
                             <Icon.Clock width={14} height={14} />
-                            {formatDateTime(n.createdAt)}
+                            {formatDateTime(n.publishedAt || n.createdAt)}
                           </p>
                         </div>
                       </div>
-                    </Link>
+                    </div>
                   ))}
                 </div>
               )}
+              {!announcementsLoading && announcementsError ? (
+                <p className="mt-3 text-sm text-red-600 dark:text-red-400">{announcementsError}</p>
+              ) : null}
             </div>
           </section>
 
@@ -298,10 +411,48 @@ export default function Dashboard() {
               <p className="text-xs text-slate-500 dark:text-slate-400">Ringkasan kondisi pembayaran Anda saat ini.</p>
             </div>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {FINANCE_STATS.map((s) => (
-                <FinanceStatCard key={s.label} {...s} />
-              ))}
+              <FinanceStatCard
+                label="Total Tagihan"
+                value={summaryError ? '0' : `Rp ${Number(financeSummary.totalTagihan || 0).toLocaleString('id-ID')}`}
+                valueColor="text-[#0056D2] dark:text-blue-400"
+                icon={Icon.Bills}
+                iconBg="bg-blue-50 dark:bg-blue-950/60"
+                iconColor="text-[#0056D2] dark:text-blue-400"
+                loading={showLoadingIndicator}
+              />
+              <FinanceStatCard
+                label="Sudah Dibayar"
+                value={summaryError ? '0' : `Rp ${Number(financeSummary.totalSudahDibayar || 0).toLocaleString('id-ID')}`}
+                valueColor="text-[#28A745] dark:text-emerald-400"
+                icon={Icon.CheckCircle}
+                iconBg="bg-emerald-50 dark:bg-emerald-950/60"
+                iconColor="text-[#28A745] dark:text-emerald-400"
+                loading={showLoadingIndicator}
+              />
+              <FinanceStatCard
+                label="Belum Dibayar"
+                value={summaryError ? '0' : `Rp ${Number(financeSummary.totalBelumDibayar || 0).toLocaleString('id-ID')}`}
+                valueColor="text-[#FD7E14] dark:text-orange-400"
+                icon={Icon.Clock}
+                iconBg="bg-orange-50 dark:bg-orange-950/50"
+                iconColor="text-[#FD7E14] dark:text-orange-400"
+                loading={showLoadingIndicator}
+              />
+              <FinanceStatCard
+                label="Tunggakan"
+                value={summaryError ? '0' : `${Number(financeSummary.totalTunggakan || 0).toLocaleString('id-ID')}`}
+                valueColor="text-[#DC3545] dark:text-red-400"
+                icon={Icon.Warning}
+                iconBg="bg-red-50 dark:bg-red-950/50"
+                iconColor="text-[#DC3545] dark:text-red-400"
+                loading={showLoadingIndicator}
+              />
             </div>
+            {summaryError ? (
+              <p className="mt-3 text-sm text-red-600 dark:text-red-400">{summaryError}</p>
+            ) : isSlowNetwork ? (
+              <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Memuat data... harap tunggu.</p>
+            ) : null}
           </section>
 
           <section className={CARD}>

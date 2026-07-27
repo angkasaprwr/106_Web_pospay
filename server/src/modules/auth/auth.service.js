@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { prisma } = require('../../config/prisma');
 const { env } = require('../../config/env');
 const { ApiError } = require('../../core/ApiError');
+const { logger } = require('../../utils/logger');
 const tokenService = require('./token.service');
 const { recordAudit } = require('../audit/audit.service');
 const emailService = require('../../services/email.service');
@@ -39,8 +40,15 @@ async function requestRegistration(input, req) {
     );
   }
 
+  const normalizedUsername = String(input.username || '').trim();
+  const normalizedEmail = String(input.email || '').trim().toLowerCase();
   const existing = await prisma.user.findFirst({
-    where: { OR: [{ username: input.username }, { email: input.email }] },
+    where: {
+      OR: [
+        { username: { equals: normalizedUsername, mode: 'insensitive' } },
+        { email: { equals: normalizedEmail, mode: 'insensitive' } },
+      ],
+    },
   });
   if (existing) throw ApiError.conflict('Username atau email sudah digunakan');
 
@@ -51,10 +59,10 @@ async function requestRegistration(input, req) {
   await prisma.registrationVerification.deleteMany({ where: { email: input.email } });
   const pending = await prisma.registrationVerification.create({
     data: {
-      email: input.email,
+      email: normalizedEmail,
       code,
       fullName: input.fullName,
-      username: input.username,
+      username: normalizedUsername,
       password: hashed,
       expiresAt,
     },
@@ -86,13 +94,18 @@ async function verifyRegistration(input, req) {
   if (!open) throw ApiError.forbidden('Registrasi bendahara sudah ditutup');
 
   const existing = await prisma.user.findFirst({
-    where: { OR: [{ username: pending.username }, { email: pending.email }] },
+    where: {
+      OR: [
+        { username: { equals: pending.username.trim(), mode: 'insensitive' } },
+        { email: { equals: pending.email, mode: 'insensitive' } },
+      ],
+    },
   });
   if (existing) throw ApiError.conflict('Username atau email sudah digunakan');
 
   const user = await prisma.user.create({
     data: {
-      username: pending.username,
+      username: pending.username.trim(),
       password: pending.password,
       fullName: pending.fullName,
       email: pending.email,
@@ -126,7 +139,37 @@ async function register(input, req) {
 }
 
 async function login(username, password, req) {
-  const user = await prisma.user.findUnique({ where: { username } });
+  const normalizedUsername = String(username || '').trim();
+  logger.debug('Login attempt', {
+    username: normalizedUsername,
+    route: req?.originalUrl,
+    ip: req?.ip,
+    userAgent: req?.headers?.['user-agent'] || null,
+  });
+
+  if (!normalizedUsername) {
+    throw ApiError.unauthorized('Username atau password salah');
+  }
+
+  let user;
+  try {
+    user = await prisma.user.findFirst({
+      where: {
+        username: { equals: normalizedUsername, mode: 'insensitive' },
+      },
+    });
+  } catch (error) {
+    logger.error('Database login lookup failed', { error: error.message || error });
+    throw ApiError.internal('Database tidak dapat diakses. Silakan coba lagi.');
+  }
+
+  logger.debug('Login lookup result', {
+    username: normalizedUsername,
+    found: Boolean(user),
+    role: user?.role,
+    isActive: user?.isActive,
+  });
+
   if (!user) throw ApiError.unauthorized('Username atau password salah');
   if (!user.isActive) throw ApiError.forbidden('Akun Anda tidak aktif. Hubungi bendahara.');
   if (user.role === 'BENDAHARA' && !user.emailVerified) {
@@ -134,6 +177,8 @@ async function login(username, password, req) {
   }
 
   const match = await bcrypt.compare(password, user.password);
+  logger.debug('Password verification result', { username: normalizedUsername, matched: match });
+
   if (!match) throw ApiError.unauthorized('Username atau password salah');
 
   await prisma.user.update({ where: { id: user.id }, data: { lastLogin: new Date() } });

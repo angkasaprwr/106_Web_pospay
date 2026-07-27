@@ -23,54 +23,87 @@ function isEnabled() {
   return !!env.gemini.apiKey && !!getClient();
 }
 
-/**
- * Run a multi-turn conversation with optional function calling.
- * @param {object} params
- * @param {string} params.systemInstruction
- * @param {Array<{role:'user'|'model', parts:Array}>} params.history
- * @param {string} params.message - latest user message
- * @param {Array} [params.tools] - functionDeclarations
- * @param {(name:string, args:object)=>Promise<object>} [params.onFunctionCall]
- * @returns {Promise<{text:string, functionCalls:string[]}>}
- */
-async function generate({ systemInstruction, history = [], message, tools = [], onFunctionCall }) {
+function normalizeTools(tools = []) {
+  return tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
+}
+
+function safeTextFromResponse(response) {
+  try {
+    return response?.text?.() || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function safeFunctionCalls(response) {
+  try {
+    return response?.functionCalls?.() || [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function buildFunctionResponsePart(name, response) {
+  return { functionResponse: { name, response } };
+}
+
+async function getModel(params = {}) {
   const c = getClient();
   if (!c) throw new Error('Gemini tidak dikonfigurasi');
+  return c.getGenerativeModel({ model: env.gemini.model, ...params });
+}
 
-  const model = c.getGenerativeModel({
-    model: env.gemini.model,
-    systemInstruction,
-    ...(tools.length ? { tools: [{ functionDeclarations: tools }] } : {}),
+async function embedText(text) {
+  if (!text) return [];
+  const model = await getModel();
+  try {
+    const result = await model.embedContent(text);
+    return result?.embedding?.values || [];
+  } catch (e) {
+    logger.warn('Gemini embedText gagal', e.message);
+    return [];
+  }
+}
+
+async function generate({ systemInstruction, history = [], message, tools = [], onFunctionCall }) {
+  const functionCallingConfig = {
+    mode: require('@google/generative-ai').FunctionCallingMode.AUTO,
+    allowedFunctionNames: tools.map((tool) => tool.name),
+  };
+
+  const model = await getModel({
+    tools: normalizeTools(tools),
+    toolConfig: { functionCallingConfig },
   });
 
-  const chat = model.startChat({ history });
+  const chat = model.startChat({ history, systemInstruction, tools: normalizeTools(tools), toolConfig: { functionCallingConfig } });
   let result = await chat.sendMessage(message);
   const executed = [];
 
-  // Handle up to 5 rounds of function calls.
   for (let i = 0; i < 5; i += 1) {
-    const calls = result.response.functionCalls?.() || [];
+    const calls = safeFunctionCalls(result.response);
     if (!calls.length) break;
 
     const responses = [];
     for (const call of calls) {
       executed.push(call.name);
       let data = { error: 'Fungsi tidak tersedia' };
-      if (onFunctionCall) {
+      if (typeof onFunctionCall === 'function') {
         try {
           // eslint-disable-next-line no-await-in-loop
           data = await onFunctionCall(call.name, call.args || {});
         } catch (e) {
-          data = { error: e.message };
+          data = { error: e.message || 'Internal error' };
         }
       }
-      responses.push({ functionResponse: { name: call.name, response: { result: data } } });
+      responses.push(buildFunctionResponsePart(call.name, data));
     }
+
     // eslint-disable-next-line no-await-in-loop
     result = await chat.sendMessage(responses);
   }
 
-  return { text: result.response.text(), functionCalls: executed };
+  return { text: safeTextFromResponse(result.response), functionCalls: executed };
 }
 
-module.exports = { isEnabled, generate };
+module.exports = { isEnabled, generate, embedText };

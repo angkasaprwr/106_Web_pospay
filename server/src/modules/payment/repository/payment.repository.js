@@ -1,3 +1,4 @@
+const { Prisma } = require('@prisma/client');
 const { prisma } = require('../../../config/prisma');
 
 class PaymentRepository {
@@ -75,12 +76,52 @@ class PaymentRepository {
     });
   }
 
-  createPaymentWebhook(data) {
-    return prisma.paymentWebhook.create({ data });
+  async findPaymentWebhookByKeys({ paymentId, orderId, eventType }, tx = prisma) {
+    return tx.paymentWebhook.findFirst({ where: { paymentId, orderId, eventType } });
   }
 
-  createPaymentTransaction(data) {
-    return prisma.paymentTransaction.create({ data });
+  async createPaymentWebhook(data, tx = prisma) {
+    try {
+      return await tx.paymentWebhook.create({ data });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        const existing = await tx.paymentWebhook.findFirst({
+          where: {
+            paymentId: data.paymentId,
+            orderId: data.orderId,
+            eventType: data.eventType,
+          },
+        });
+        if (existing && data.signatureValid && !existing.signatureValid) {
+          return tx.paymentWebhook.update({
+            where: { id: existing.id },
+            data: {
+              signatureValid: true,
+              payload: data.payload,
+              processedAt: data.processedAt,
+            },
+          });
+        }
+        return existing;
+      }
+      throw err;
+    }
+  }
+
+  async createPaymentTransaction(data, tx = prisma) {
+    try {
+      return await tx.paymentTransaction.create({ data });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        return tx.paymentTransaction.findFirst({ where: { transactionId: data.transactionId } });
+      }
+      throw err;
+    }
+  }
+
+  findPaymentTransactionByTransactionId(transactionId) {
+    if (!transactionId) return null;
+    return prisma.paymentTransaction.findFirst({ where: { transactionId } });
   }
 
   upsertPaidInvoice({ billId, paymentId, invoiceNo, grossAmount, paidAt }) {

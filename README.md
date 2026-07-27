@@ -175,6 +175,37 @@ cd apps/siswa && npx vite --port 5174 --host 127.0.0.1       # http://127.0.0.1:
 
 Halaman login bendahara: **http://127.0.0.1:5173/login**
 
+### 5. Uji webhook Midtrans dari Sandbox ke backend lokal
+Midtrans tidak dapat mengakses alamat `localhost` atau `127.0.0.1` secara langsung.
+Gunakan tunnel publik sementara; aplikasi, PostgreSQL, dan frontend tetap berjalan
+di komputer lokal.
+
+Terminal tambahan:
+```bash
+npm run dev:midtrans-tunnel
+```
+
+Runner akan mencetak URL seperti `https://contoh.loca.lt/api/payment/webhook`.
+Isi URL notifikasi Midtrans Sandbox dengan URL tersebut:
+```
+https://contoh.loca.lt/api/payment/webhook
+```
+
+Jangan gunakan URL tunnel untuk membuka frontend. URL aplikasi tetap:
+```
+Siswa:     http://127.0.0.1:5174
+Bendahara: http://127.0.0.1:5173
+```
+Tunnel hanya meneruskan request webhook ke backend lokal `127.0.0.1:4000`.
+
+Biarkan terminal tunnel tetap hidup selama pembayaran diuji. Buka website siswa
+secara lokal di `http://127.0.0.1:5174`, bayar QRIS melalui Payment Simulator Sandbox,
+dan pantau log backend. Setelah webhook diterima, database difinalisasi dan Socket.IO
+memperbarui halaman siswa serta bendahara tanpa refresh.
+
+Untuk tunnel yang URL-nya stabil, gunakan `ngrok http 4000` dan daftarkan URL HTTPS
+ngrok yang dihasilkan pada konfigurasi Notification URL Midtrans Sandbox.
+
 ---
 
 ## Konfigurasi Integrasi

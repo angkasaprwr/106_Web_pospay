@@ -17,6 +17,7 @@ import { Spinner } from '../components/ui';
 import { formatIDR, formatDateTime } from '../lib/format';
 import { formatClassLabel } from '../components/tagihan/shared';
 import { fetchTunggakanStats } from '../lib/tunggakanStats';
+import { usePortalCatalogSync } from '../hooks/usePortalCatalogSync';
 import WalletIllustration from '../components/dashboard/WalletIllustration';
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -68,7 +69,9 @@ export default function Dashboard() {
   const [unread, setUnread] = useState(0);
 
   const load = useCallback(async () => {
+    console.log('[Bendahara Dashboard] Refresh triggered');
     try {
+      console.log('[Bendahara Dashboard] Request API: /dashboard, /reports/payments/summary, /reports/arrears/summary, /notifications?limit=5');
       const [dashRes, payRes, arrRes, notifRes, tunggakanRes] = await Promise.all([
         api.get('/dashboard'),
         api.get(`/reports/payments/summary?year=${CURRENT_YEAR}`),
@@ -76,14 +79,15 @@ export default function Dashboard() {
         api.get('/notifications?limit=5'),
         fetchTunggakanStats(),
       ]);
+      console.log('[Bendahara Dashboard] Response /notifications:', notifRes.data);
       setDashboard(dashRes.data.data);
       setPaymentReport(payRes.data.data);
       setArrearsReport(arrRes.data.data);
       setNotifications(notifRes.data.data || []);
       setUnread(notifRes.data.meta?.unread || 0);
       setTunggakanStats(tunggakanRes);
-    } catch {
-      /* keep previous data on transient errors */
+    } catch (error) {
+      console.error('[Bendahara Dashboard] Failed refresh:', error);
     } finally {
       setLoading(false);
     }
@@ -91,14 +95,9 @@ export default function Dashboard() {
 
   useEffect(() => {
     load();
-    const interval = setInterval(load, 60000);
-    const onFocus = () => load();
-    window.addEventListener('focus', onFocus);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-    };
   }, [load]);
+
+  usePortalCatalogSync(load);
 
   const billStatusMap = useMemo(() => {
     const map = {};

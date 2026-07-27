@@ -37,7 +37,7 @@ export function AuthProvider({ children }) {
   useEffect(() => { loadProfile(); }, [loadProfile]);
 
   const login = async (username, password) => {
-    const { data } = await api.post('/auth/login', { username, password });
+    const { data } = await api.post('/auth/login', { username: String(username || '').trim(), password });
     if (data.data.user.role !== 'SISWA') {
       throw new Error('Akun ini bukan akun siswa.');
     }

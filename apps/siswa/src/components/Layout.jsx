@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate, Link } from 'react-router-dom';
 import { Icon } from './Icons';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import { formatDateTime } from '../lib/format';
+import { usePortalCatalogSync } from '../hooks/usePortalCatalogSync';
 import PospayLogo from './login/PospayLogo';
 
+// Ditambahkan `end: true` pada /tagihan agar NavLink melakukan pencocokan URL secara presisi (exact match)
 const NAV = [
   { to: '/', label: 'Beranda', icon: Icon.Home, end: true },
-  { to: '/tagihan', label: 'Tagihan', icon: Icon.Bills },
-  { to: '/riwayat', label: 'Riwayat', icon: Icon.History },
+  { to: '/tagihan', label: 'Tagihan', icon: Icon.Bills, end: true },
+  { to: '/riwayat', label: 'Riwayat', icon: Icon.History, end: true },
 ];
 
 function Brand() {
@@ -31,21 +33,23 @@ function Notifications() {
   const [unread, setUnread] = useState(0);
   const ref = useRef();
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
-      const { data } = await api.get('/notifications?limit=10');
-      setItems(data.data);
+      const { data } = await api.get('/notifications?limit=10', {
+        headers: { 'Cache-Control': 'no-cache' },
+      });
+      setItems(data.data || []);
       setUnread(data.meta?.unread || 0);
-    } catch {
-      /* ignore */
+    } catch (error) {
+      console.error('[Siswa Notifications] Failed fetching notifications:', error);
     }
-  };
+  }, []);
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 30000);
-    return () => clearInterval(t);
-  }, []);
+  }, [load]);
+
+  usePortalCatalogSync(load);
 
   useEffect(() => {
     const onClick = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
@@ -54,8 +58,12 @@ function Notifications() {
   }, []);
 
   const markAll = async () => {
-    await api.post('/notifications/read-all');
-    load();
+    try {
+      await api.post('/notifications/read-all');
+      load();
+    } catch (error) {
+      console.error('Failed to mark notifications as read:', error);
+    }
   };
 
   return (

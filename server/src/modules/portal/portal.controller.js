@@ -6,6 +6,9 @@ const paymentService = require('../payments/payment.service');
 const dispensationService = require('../dispensations/dispensation.service');
 
 const dashboard = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
   const data = await portalService.dashboard(req.user);
   return ok(res, data, 'Beranda siswa');
 });

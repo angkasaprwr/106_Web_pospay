@@ -7,7 +7,9 @@ const { authenticate, authorize } = require('../../middlewares/auth.middleware')
 const chatbot = require('./chatbot.service');
 const admin = require('./chatbot.admin.service');
 const workingHours = require('./workingHours.service');
+const settingsService = require('../settings/settings.service');
 const gemini = require('../../services/gemini.service');
+const functionRegistry = require('../../services/functionRegistry');
 
 const router = Router();
 
@@ -24,12 +26,7 @@ const qaSchema = z.object({
   isActive: z.boolean().optional().default(true),
 });
 
-const docSchema = z.object({
-  title: z.string().min(2),
-  content: z.string().min(1),
-  source: z.string().optional(),
-  isActive: z.boolean().optional().default(true),
-});
+// Document schema and manual document management removed (managed outside UI)
 
 const workingHoursSchema = z.object({
   hours: z.array(
@@ -57,18 +54,68 @@ router.get('/status', authenticate, asyncHandler(async (req, res) => {
   const open = await workingHours.isWithinWorkingHours();
   const summary = await workingHours.getSummary();
   const aiConfigured = gemini.isEnabled();
+  const sourceOverride = await settingsService.getSetting('chatbot.sourceOverride', 'AUTO');
+  const forceAssistant = sourceOverride === 'ASSISTANT';
+  const forceAdmin = sourceOverride === 'ADMIN';
+  const assistantActive = forceAssistant || (!open && aiConfigured && sourceOverride === 'AUTO');
+  const adminActive = forceAdmin || (open && sourceOverride === 'AUTO');
+  const answerSource = forceAdmin
+    ? 'Admin (Bendahara)'
+    : forceAssistant
+      ? (aiConfigured ? 'Assistant (AI)' : 'FAQ')
+      : (open ? 'Admin (Bendahara)' : (aiConfigured ? 'Assistant (AI)' : 'FAQ'));
   return ok(res, {
     workingHoursOpen: open,
     aiEnabled: aiConfigured,
-    assistantActive: !open && aiConfigured,
-    adminActive: open,
-    answerSource: open ? 'Admin (Bendahara)' : (aiConfigured ? 'Assistant (AI)' : 'FAQ'),
+    assistantActive,
+    adminActive,
+    answerSource,
+    sourceOverride,
     workingHours: summary,
   });
 }));
 
+router.patch('/status', authenticate, authorize('BENDAHARA'), validate({ body: z.object({ sourceOverride: z.enum(['AUTO', 'ASSISTANT', 'ADMIN']) }) }), asyncHandler(async (req, res) => {
+  const sourceOverride = req.body.sourceOverride;
+  await settingsService.setSetting('chatbot.sourceOverride', sourceOverride, 'chatbot', req.user.id, req);
+  const open = await workingHours.isWithinWorkingHours();
+  const summary = await workingHours.getSummary();
+  const aiConfigured = gemini.isEnabled();
+  const assistantActive = sourceOverride === 'ASSISTANT' || (!open && aiConfigured && sourceOverride === 'AUTO');
+  const adminActive = sourceOverride === 'ADMIN' || (open && sourceOverride === 'AUTO');
+  const answerSource = sourceOverride === 'ADMIN'
+    ? 'Admin (Bendahara)'
+    : sourceOverride === 'ASSISTANT'
+      ? (aiConfigured ? 'Assistant (AI)' : 'FAQ')
+      : (open ? 'Admin (Bendahara)' : (aiConfigured ? 'Assistant (AI)' : 'FAQ'));
+  return ok(res, {
+    workingHoursOpen: open,
+    aiEnabled: aiConfigured,
+    assistantActive,
+    adminActive,
+    answerSource,
+    sourceOverride,
+    workingHours: summary,
+  }, 'Sumber jawaban diperbarui');
+}));
+
 // ---- Treasurer-only management ----
 router.use(authenticate, authorize('BENDAHARA'));
+
+const runToolSchema = z.object({ name: z.string().min(1), args: z.record(z.any()).optional(), studentId: z.string().optional() });
+
+router.post('/run-tool', validate({ body: runToolSchema }), asyncHandler(async (req, res) => {
+  const actor = req.user;
+  const { name, args, studentId } = req.body;
+  const context = { studentId: studentId || null, userId: actor.id };
+  const result = await functionRegistry.callFunction(name, args || {}, context, actor);
+  return ok(res, result, 'Tool executed');
+}));
+
+router.get('/tools', asyncHandler(async (req, res) => {
+  const tools = functionRegistry.toolDeclarations.filter((t) => t.adminRunnable);
+  return ok(res, tools);
+}));
 
 // Live chat sessions / human handover
 router.get('/sessions', asyncHandler(async (req, res) => ok(res, await chatbot.listSessions(req.query), 'Daftar percakapan')));
@@ -82,11 +129,7 @@ router.post('/qa', validate({ body: qaSchema }), asyncHandler(async (req, res) =
 router.patch('/qa/:id', validate({ body: qaSchema.partial() }), asyncHandler(async (req, res) => ok(res, await admin.qa.update(req.params.id, req.body, req.user.id, req))));
 router.delete('/qa/:id', asyncHandler(async (req, res) => { await admin.qa.remove(req.params.id, req.user.id, req); return ok(res, null, 'Dihapus'); }));
 
-// Document (RAG) management
-router.get('/documents', asyncHandler(async (req, res) => ok(res, await admin.docs.list())));
-router.post('/documents', validate({ body: docSchema }), asyncHandler(async (req, res) => created(res, await admin.docs.create(req.body, req.user.id, req))));
-router.patch('/documents/:id', validate({ body: docSchema.partial() }), asyncHandler(async (req, res) => ok(res, await admin.docs.update(req.params.id, req.body, req.user.id, req))));
-router.delete('/documents/:id', asyncHandler(async (req, res) => { await admin.docs.remove(req.params.id, req.user.id, req); return ok(res, null, 'Dihapus'); }));
+// Document (RAG) management endpoints removed: documents are no longer editable via UI
 
 // Working hours
 router.get('/working-hours', asyncHandler(async (req, res) => ok(res, await workingHours.list())));

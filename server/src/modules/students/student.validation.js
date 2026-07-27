@@ -27,6 +27,10 @@ const listStudentSchema = z.object({
   limit: z.coerce.number().int().positive().max(100).optional().default(10),
 });
 
+const lookupNisnSchema = z.object({
+  nisn: z.string().min(1, 'NISN wajib diisi'),
+});
+
 const resetPasswordSchema = z.object({
   newPassword: z.string().min(6).optional(),
 });
@@ -35,5 +39,6 @@ module.exports = {
   createStudentSchema,
   updateStudentSchema,
   listStudentSchema,
+  lookupNisnSchema,
   resetPasswordSchema,
 };

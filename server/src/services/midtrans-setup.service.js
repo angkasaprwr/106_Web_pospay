@@ -207,7 +207,7 @@ async function testQrisCharge({ methodId, amount = 10000 } = {}) {
       customerDetails,
       itemDetails: [{ id: 'test-qris', price: Math.round(amount), quantity: 1, name: 'Uji QRIS Sekolah' }],
     });
-    const qr_url = await resolveQrDisplayUrl(charge.qrUrl, charge.qrString, { serverKey: keys.serverKey });
+    const qr_url = await resolveQrDisplayUrl(charge.qrUrl, charge.qrString, { serverKey: keys.serverKey, preferDataUrl: true });
     const scannable = isEmvQrisString(charge.qrString);
     return {
       success: scannable,

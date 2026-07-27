@@ -10,6 +10,10 @@ class StudentRepository extends BaseRepository {
     return this.delegate.findUnique({ where: { nis } });
   }
 
+  findByNisn(nisn) {
+    return this.delegate.findUnique({ where: { nisn } });
+  }
+
   list({ search, classId, status, page, limit }) {
     const where = {};
     if (status) where.status = status;

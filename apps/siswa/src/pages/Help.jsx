@@ -22,7 +22,9 @@ export default function Help() {
     setInput('');
     setLoading(true);
     try {
-      const { data } = await api.post('/chatbot/message', { message: text, sessionId });
+      const payload = { message: text };
+      if (sessionId) payload.sessionId = sessionId;
+      const { data } = await api.post('/chatbot/message', payload);
       setSessionId(data.data.sessionId);
       setMessages((m) => [...m, { role: 'ASSISTANT', content: data.data.message.content }]);
     } catch (err) {

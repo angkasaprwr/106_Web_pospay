@@ -32,6 +32,9 @@ async function paymentReportDashboard(query) {
       { verifiedAt: range },
       { createdAt: range },
     ],
+    // Internal replay-cleanup rows are not business transactions and must not
+    // affect the treasurer's totals or rejected counter.
+    NOT: { midtransStatus: 'test_duplicate' },
   };
   if (feeTypeId) paymentWhere.bill = { feeTypeId };
 
@@ -104,7 +107,11 @@ async function paymentReportDashboard(query) {
   });
 
   Object.values(feeTypeGroups).forEach((fg) => {
+    // The monthly row already represents the selected fee type. Do not append
+    // a second fee-type aggregate when the report is filtered to one fee type.
+    if (feeTypeId) return;
     if (fg.name === 'SPP' || fg.name.includes('SPP')) return;
+    if (rows.some((row) => row.tagihan === fg.name)) return;
     const related = payments.filter((p) => p.bill?.feeTypeId === fg.feeTypeId);
     const relVerified = related.filter((p) => p.status === 'VERIFIED');
     const relPending = related.filter((p) => p.status === 'PENDING');

@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const { prisma } = require('../../config/prisma');
 const { ApiError } = require('../../core/ApiError');
 const { env } = require('../../config/env');
+const { logger } = require('../../utils/logger');
 const { studentRepository } = require('./student.repository');
 const { recordAudit } = require('../audit/audit.service');
 const { emitStudentChanged } = require('../../services/socket.service');
@@ -10,10 +11,16 @@ function cleanData(input) {
   const data = { ...input };
   delete data.createAccount;
   delete data.password;
-  ['nisn', 'classId'].forEach((k) => {
-    if (data[k] === '') data[k] = null;
+  
+  // Ubah string kosong ("") menjadi null agar tidak melanggar tipe data / unique constraint database
+  ['nis', 'nisn', 'classId', 'gender', 'phone', 'parentName', 'parentPhone', 'address'].forEach((k) => {
+    if (data[k] === '' || data[k] === undefined) data[k] = null;
   });
+
+  if (data.nisn) data.nisn = data.nisn.trim();
+  if (data.nis) data.nis = data.nis.trim();
   if (data.birthDate) data.birthDate = new Date(data.birthDate);
+  
   return data;
 }
 
@@ -35,6 +42,12 @@ async function list(query) {
 
 async function getById(id) {
   const student = await studentRepository.detail(id);
+  if (!student) throw ApiError.notFound('Siswa tidak ditemukan');
+  return student;
+}
+
+async function findByNisn(nisn) {
+  const student = await studentRepository.findByNisn(nisn);
   if (!student) throw ApiError.notFound('Siswa tidak ditemukan');
   return student;
 }
@@ -102,23 +115,57 @@ async function create(input, actorId, req) {
 }
 
 async function update(id, input, actorId, req) {
-  await getById(id);
+  const existing = await getById(id);
   const data = cleanData(input);
-  const student = await prisma.student.update({
-    where: { id },
-    data,
-    include: { schoolClass: true, user: { select: { id: true, username: true } } },
-  });
-  // keep linked user's name in sync
-  if (student.userId && (input.fullName || input.phone)) {
-    await prisma.user.update({
-      where: { id: student.userId },
-      data: {
-        ...(input.fullName ? { fullName: input.fullName } : {}),
-        ...(input.phone !== undefined ? { phone: input.phone || null } : {}),
-      },
+
+  // Validasi keunikan NIS jika diubah, mengecualikan ID siswa saat ini
+  if (data.nis && data.nis !== existing.nis) {
+    const conflictNis = await prisma.student.findFirst({
+      where: { nis: data.nis, NOT: { id } }
     });
+    if (conflictNis) {
+      throw ApiError.conflict('NIS sudah digunakan oleh siswa lain.');
+    }
   }
+
+  // Validasi keunikan NISN jika diisi dan diubah, mengecualikan ID siswa saat ini
+  if (data.nisn) {
+    const conflictNisn = await prisma.student.findFirst({
+      where: { nisn: data.nisn, NOT: { id } }
+    });
+    if (conflictNisn) {
+      throw ApiError.conflict('NISN sudah terdaftar pada siswa lain.');
+    }
+  }
+
+  logger.debug('Updating student record', { id, before: existing, changes: data });
+  let student;
+  try {
+    student = await prisma.$transaction(async (tx) => {
+      const updated = await tx.student.update({
+        where: { id },
+        data,
+        include: { schoolClass: true, user: { select: { id: true, username: true } } },
+      });
+
+      if (updated.userId && (input.fullName !== undefined || input.phone !== undefined)) {
+        await tx.user.update({
+          where: { id: updated.userId },
+          data: {
+            ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+            ...(input.phone !== undefined ? { phone: input.phone || null } : {}),
+          },
+        });
+      }
+
+      return updated;
+    });
+  } catch (error) {
+    logger.error('Student update transaction failed', { id, error: error.message || error });
+    throw error;
+  }
+
+  logger.debug('Student record updated successfully', { id, after: student });
   await recordAudit({ userId: actorId, action: 'UPDATE', entity: 'Student', entityId: id, req });
   emitStudentChanged('updated', student);
   return student;
@@ -129,7 +176,6 @@ async function remove(id, actorId, req) {
   const userIdToDelete = existing.userId || existing.user?.id || null;
   const nis = existing.nis;
 
-  // Hapus permanen siswa + akun login (User) sekali di transaksi — tidak meninggalkan orphan username.
   await prisma.$transaction(async (tx) => {
     await tx.student.delete({ where: { id } });
     if (userIdToDelete) {
