@@ -158,11 +158,18 @@ async function arrearsReport(query) {
 function resolveReportDateFilter(query) {
   const now = new Date();
   const year = parseInt(query.year, 10) || now.getFullYear();
-  const month = query.month ? parseInt(query.month, 10) : null;
-  if (query.period === 'month' && month) {
+  const period = query.period || query.periodType;
+  const month = query.month ? Math.min(Math.max(parseInt(query.month, 10), 1), 12) : null;
+
+  if (period === 'month' && month) {
     return { gte: new Date(year, month - 1, 1), lte: new Date(year, month, 0, 23, 59, 59) };
   }
-  if (query.period === 'year' || query.year) {
+  if (period === 'quarter') {
+    const quarter = Math.min(Math.max(parseInt(query.quarter, 10) || 1, 1), 4);
+    const startMonth = (quarter - 1) * 3;
+    return { gte: new Date(year, startMonth, 1), lte: new Date(year, startMonth + 3, 0, 23, 59, 59) };
+  }
+  if (period === 'year' || query.year) {
     return yearRange(String(year));
   }
   return null;
@@ -236,15 +243,17 @@ async function arrearsReportDashboard(query) {
 }
 
 async function dispensationReport(query) {
-  const where = {};
-  if (query.status) where.status = query.status;
+  const where = {
+    status: 'APPROVED',
+    reviewedAt: { not: null },
+  };
   if (query.type) where.type = query.type;
   const dateFilter = resolveReportDateFilter(query);
-  if (dateFilter) where.createdAt = dateFilter;
+  if (dateFilter) where.reviewedAt = { ...where.reviewedAt, ...dateFilter };
 
   const items = await prisma.dispensation.findMany({
     where,
-    orderBy: { createdAt: 'desc' },
+    orderBy: { reviewedAt: 'desc' },
     include: { student: { include: { schoolClass: true } }, bill: { include: { feeType: true } }, reviewedBy: { select: { fullName: true } } },
   });
   const total = items.reduce((s, d) => s + toNumber(d.amount), 0);
@@ -252,10 +261,9 @@ async function dispensationReport(query) {
 }
 
 async function dispensationReportDashboard(query) {
-  const { items } = await dispensationReport(query);
-  const approved = items.filter((d) => d.status === 'APPROVED');
-  const pending = items.filter((d) => d.status === 'PENDING');
-  const rejected = items.filter((d) => d.status === 'REJECTED');
+  const { items, total } = await dispensationReport(query);
+  const studentIds = new Set(items.map((d) => d.studentId));
+  const totalArrears = items.reduce((s, d) => s + (d.bill ? outstanding(d.bill) : 0), 0);
 
   const rows = items.map((d) => ({
     id: d.id,
@@ -265,7 +273,10 @@ async function dispensationReportDashboard(query) {
     type: d.type,
     reason: d.reason,
     status: d.status,
-    tanggal: new Date(d.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }),
+    tanggal: d.reviewedAt
+      ? new Date(d.reviewedAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+      : '-',
+    submittedAt: new Date(d.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }),
     reviewedAt: d.reviewedAt
       ? new Date(d.reviewedAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
       : '-',
@@ -275,10 +286,20 @@ async function dispensationReportDashboard(query) {
   return {
     stats: {
       total: items.length,
-      approved: approved.length,
-      pending: pending.length,
-      rejected: rejected.length,
+      approved: items.length,
+      pending: 0,
+      rejected: 0,
+      totalNominal: total,
+      totalNominalFormatted: formatIDR(total),
+      totalArrears,
+      totalArrearsFormatted: formatIDR(totalArrears),
+      studentCount: studentIds.size,
     },
+    chart: MONTHS_ID.map((name, m) => ({
+      month: name.slice(0, 3),
+      label: name,
+      value: items.filter((d) => d.reviewedAt && new Date(d.reviewedAt).getMonth() === m).length,
+    })),
     rows,
   };
 }
@@ -314,7 +335,7 @@ function arrearsRows(bills) {
 
 function dispensationRows(items) {
   return items.map((d) => ({
-    date: new Date(d.createdAt).toLocaleDateString('id-ID'),
+    date: d.reviewedAt ? new Date(d.reviewedAt).toLocaleDateString('id-ID') : '-',
     nis: d.student.nis,
     student: d.student.fullName,
     className: d.student.schoolClass?.name || '-',
