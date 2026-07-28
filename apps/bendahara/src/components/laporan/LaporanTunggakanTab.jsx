@@ -15,7 +15,13 @@ import {
 
 const CURRENT_YEAR = new Date().getFullYear();
 const CURRENT_MONTH = new Date().getMonth() + 1;
-const YEARS = Array.from({ length: 5 }, (_, i) => CURRENT_YEAR - i);
+const YEARS = Array.from({ length: 201 }, (_, i) => 1900 + i);
+const QUARTERS = [
+  { value: 1, label: 'Triwulan I (Januari - Maret)' },
+  { value: 2, label: 'Triwulan II (April - Juni)' },
+  { value: 3, label: 'Triwulan III (Juli - September)' },
+  { value: 4, label: 'Triwulan IV (Oktober - Desember)' },
+];
 const MONTHS = [
   { value: 1, label: 'Januari' },
   { value: 2, label: 'Februari' },
@@ -33,14 +39,10 @@ const MONTHS = [
 
 function buildQueryParams(filters) {
   const params = new URLSearchParams();
-  if (filters.period === 'month') {
-    params.set('period', 'month');
-    params.set('month', String(filters.month));
-    params.set('year', String(filters.year));
-  } else if (filters.period === 'year') {
-    params.set('period', 'year');
-    params.set('year', String(filters.year));
-  }
+  params.set('period', filters.period);
+  params.set('year', String(filters.year));
+  if (filters.period === 'month') params.set('month', String(filters.month));
+  if (filters.period === 'quarter') params.set('quarter', String(filters.quarter));
   return params;
 }
 
@@ -57,6 +59,7 @@ export default function LaporanTunggakanTab() {
     reportType: 'tunggakan',
     period: 'month',
     month: CURRENT_MONTH,
+    quarter: Math.floor((CURRENT_MONTH - 1) / 3) + 1,
     year: CURRENT_YEAR,
   });
 
@@ -121,12 +124,12 @@ export default function LaporanTunggakanTab() {
       <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="flex-1">
-            <h2 className="text-base font-semibold text-slate-900">Filter</h2>
-            <div className="mt-3 flex flex-wrap items-end gap-2">
-              <div>
+            <h2 className="text-base font-semibold text-slate-900">Filter Laporan Tunggakan & Dispensasi</h2>
+            <div className="mt-3 flex flex-wrap items-end gap-4">
+              <div className="min-w-[180px]">
                 <label className="mb-1 block text-xs text-slate-500">Jenis Laporan</label>
                 <select
-                  className="min-w-[140px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-pospay"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 outline-none focus:border-pospay"
                   value={filters.reportType}
                   onChange={(e) => setFilters({ ...filters, reportType: e.target.value })}
                 >
@@ -134,30 +137,29 @@ export default function LaporanTunggakanTab() {
                   <option value="dispensasi">Dispensasi</option>
                 </select>
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-500">Periode</label>
+              <div className="min-w-[180px]">
+                <label className="mb-1 block text-xs text-slate-500">Jenis Periode</label>
                 <select
-                  className="min-w-[120px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-pospay"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 outline-none focus:border-pospay"
                   value={filters.period}
                   onChange={(e) => {
                     const period = e.target.value;
                     setFilters({
                       ...filters,
                       period,
-                      month: period === 'month' ? CURRENT_MONTH : filters.month,
                     });
                   }}
                 >
-                  <option value="month">Bulan Ini</option>
-                  <option value="year">Tahun Ini</option>
-                  <option value="all">Semua</option>
+                  <option value="month">Bulan</option>
+                  <option value="quarter">Triwulan</option>
+                  <option value="year">Tahun</option>
                 </select>
               </div>
               {filters.period === 'month' && (
-                <div>
+                <div className="min-w-[180px]">
                   <label className="mb-1 block text-xs text-slate-500">Bulan</label>
                   <select
-                    className="min-w-[120px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-pospay"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 outline-none focus:border-pospay"
                     value={filters.month}
                     onChange={(e) => setFilters({ ...filters, month: Number(e.target.value) })}
                   >
@@ -167,10 +169,24 @@ export default function LaporanTunggakanTab() {
                   </select>
                 </div>
               )}
-              <div>
+              {filters.period === 'quarter' && (
+                <div className="min-w-[240px]">
+                  <label className="mb-1 block text-xs text-slate-500">Triwulan</label>
+                  <select
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 outline-none focus:border-pospay"
+                    value={filters.quarter}
+                    onChange={(e) => setFilters({ ...filters, quarter: Number(e.target.value) })}
+                  >
+                    {QUARTERS.map((q) => (
+                      <option key={q.value} value={q.value}>{q.label}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="min-w-[140px]">
                 <label className="mb-1 block text-xs text-slate-500">Tahun</label>
                 <select
-                  className="min-w-[100px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-pospay"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 outline-none focus:border-pospay"
                   value={filters.year}
                   onChange={(e) => setFilters({ ...filters, year: Number(e.target.value) })}
                 >
@@ -197,7 +213,8 @@ export default function LaporanTunggakanTab() {
               onClick={() => setExportOpen((v) => !v)}
               className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
-              Export
+              <Icon.Download width={18} height={18} />
+              Export Laporan
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M6 9l6 6 6-6" />
               </svg>
@@ -209,14 +226,14 @@ export default function LaporanTunggakanTab() {
                   onClick={() => exportReport('pdf')}
                   className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                 >
-                  <span className="text-red-500">📄</span> PDF
+                  <span className="text-red-500">📄</span> Export PDF
                 </button>
                 <button
                   type="button"
                   onClick={() => exportReport('excel')}
                   className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                 >
-                  <span className="text-emerald-600">📊</span> Excel
+                  <span className="text-emerald-600">📊</span> Export Excel
                 </button>
               </div>
             )}
@@ -266,33 +283,33 @@ export default function LaporanTunggakanTab() {
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <StatCard
-                label="Total Dispensasi"
-                value={String(stats?.total || 0)}
-                subtext="Pengajuan"
+                label="Total Tunggakan"
+                value={stats?.totalArrearsFormatted || formatIDR(0)}
+                subtext="Terkait dispensasi"
                 icon={Icon.Dispensation}
                 iconBg="bg-blue-50"
                 iconColor="text-blue-600"
               />
               <StatCard
-                label="Disetujui"
-                value={String(stats?.approved || 0)}
-                subtext="Dispensasi"
+                label="Total Dispensasi Disetujui"
+                value={stats?.totalNominalFormatted || formatIDR(0)}
+                subtext={`${stats?.approved || 0} dispensasi`}
                 icon={Icon.Check}
                 iconBg="bg-emerald-50"
                 iconColor="text-emerald-600"
               />
               <StatCard
-                label="Menunggu Verifikasi"
-                value={String(stats?.pending || 0)}
-                subtext="Dispensasi"
+                label="Siswa Mendapat Dispensasi"
+                value={String(stats?.studentCount || 0)}
+                subtext="Siswa"
                 icon={Icon.Clock}
                 iconBg="bg-amber-50"
                 iconColor="text-amber-500"
               />
               <StatCard
-                label="Ditolak"
-                value={String(stats?.rejected || 0)}
-                subtext="Dispensasi"
+                label="Disetujui"
+                value={String(stats?.approved || 0)}
+                subtext="Data terfilter"
                 icon={Icon.X}
                 iconBg="bg-red-50"
                 iconColor="text-red-500"
@@ -303,7 +320,7 @@ export default function LaporanTunggakanTab() {
           <div className="rounded-xl border border-slate-100 bg-white shadow-sm">
             <div className="border-b border-slate-100 p-5">
               <h3 className="font-semibold text-slate-900">
-                {isTunggakan ? 'Daftar Siswa Menunggak' : 'Daftar Dispensasi Siswa'}
+                {isTunggakan ? 'Daftar Siswa Menunggak' : 'Rincian Tunggakan & Dispensasi'}
               </h3>
             </div>
 
@@ -312,7 +329,7 @@ export default function LaporanTunggakanTab() {
                 title={isTunggakan ? 'Tidak ada data tunggakan' : 'Tidak ada data dispensasi'}
                 description={isTunggakan
                   ? 'Data muncul setelah ada tagihan siswa yang belum lunas.'
-                  : 'Data muncul setelah siswa mengajukan dispensasi.'}
+                  : 'Data muncul setelah dispensasi disetujui bendahara pada periode yang dipilih.'}
                 icon={Icon.Warning}
               />
             ) : isTunggakan ? (
@@ -370,7 +387,7 @@ export default function LaporanTunggakanTab() {
                       <th className="px-4 py-3 font-medium">Kelas</th>
                       <th className="px-4 py-3 font-medium">Tipe</th>
                       <th className="px-4 py-3 font-medium">Alasan</th>
-                      <th className="px-4 py-3 font-medium">Tanggal</th>
+                      <th className="px-4 py-3 font-medium">Tanggal Persetujuan</th>
                       <th className="px-4 py-3 font-medium">Status</th>
                       <th className="px-4 py-3 font-medium">Reviewer</th>
                       <th className="px-4 py-3 font-medium text-center">Aksi</th>
@@ -452,7 +469,7 @@ export default function LaporanTunggakanTab() {
               <div><p className="text-slate-500">Kelas</p><p className="font-medium">{formatClassLabel(detail.className)}</p></div>
               <div><p className="text-slate-500">Tipe</p><p className="font-medium">{dispensationTypeLabel(detail.type)}</p></div>
               <div className="col-span-2"><p className="text-slate-500">Alasan</p><p className="font-medium">{detail.reason}</p></div>
-              <div><p className="text-slate-500">Tanggal Pengajuan</p><p className="font-medium">{detail.tanggal}</p></div>
+              <div><p className="text-slate-500">Tanggal Pengajuan</p><p className="font-medium">{detail.submittedAt}</p></div>
               <div>
                 <p className="text-slate-500">Status</p>
                 <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${dispensationStatusBadge(detail.status).cls}`}>
