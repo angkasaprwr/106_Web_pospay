@@ -117,67 +117,9 @@ export default function StudentCreateModal({ open, onClose, classes, onSaved }) 
 
   const usernamePreview = form.nis.trim();
 
-  // server/src/modules/students/student.controller.js
-  const addStudent = async (req, res) => {
-    const { nama, nis, username, kelas, ...otherData } = req.body;
-
-    try {
-      // Validasi NIS dan Username unik
-      const existingStudent = await prisma.student.findUnique({ where: { nis } });
-      if (existingStudent) return res.status(400).json({ error: "NIS sudah terdaftar." });
-    
-      const existingUser = await prisma.user.findUnique({ where: { username } });
-      if (existingUser) return res.status(400).json({ error: "Username sudah digunakan." });
-
-    // Gunakan Transaction untuk memastikan konsistensi
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Buat Data Siswa
-      const newStudent = await tx.student.create({
-        data: { nama, nis, kelas, ...otherData }
-      });
-
-      // 2. Buat Akun User untuk Siswa
-      const newUser = await tx.user.create({
-        data: {
-          username: username || nis, // Default username menggunakan NIS
-          password: hashedPassword, // Jangan lupa di-hash sebelumnya
-          role: 'SISWA',
-          student_id: newStudent.id,
-          status: 'AKTIF'
-        }
-      });
-
-      return { student: newStudent, user: newUser };
-    });
-
-    if (process.env.NODE_ENV === 'development') {
-      console.debug('[DEBUG] Sukses tambah siswa & akun:', result.student.id);
-    }
-
-    res.status(201).json({ message: "Data siswa dan akun berhasil dibuat", data: result });
-    } catch (error) {
-      if (process.env.NODE_ENV === 'development') console.error('[ERROR] addStudent:', error);
-      res.status(500).json({ error: "Terjadi kesalahan pada server." });
-    }
-  };
-
-  // Endpoint backend: SELECT nama, nis, username, kelas, status, created_at ... (Kecuali password)
-  <div className="card mt-4">
-    <h3>Akun Siswa</h3>
-    <DataTable 
-      columns={['Nama Siswa', 'NIS', 'Username', 'Kelas', 'Status Akun', 'Tanggal Dibuat', 'Aksi']}
-      data={studentAccounts} // Data dari fetch /api/users/students
-      actions={(row) => (
-        <div className="flex gap-2">
-          <EditIcon onClick={() => handleEdit(row)} />
-          <ToggleActiveIcon isActive={row.status === 'AKTIF'} onToggle={() => toggleStatus(row.id)} />
-          <DeleteIcon onClick={() => handleDelete(row.id)} />
-        </div>
-      )}
-    />
-  </div>
-
-  
+  if (import.meta.env.DEV) {
+    console.debug('[StudentCreateModal] Render modal, open:', open);
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-sm">

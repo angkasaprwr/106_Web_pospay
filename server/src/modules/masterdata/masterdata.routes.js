@@ -4,7 +4,7 @@ const { ok, created } = require('../../core/ApiResponse');
 const { validate } = require('../../middlewares/validate.middleware');
 const { authenticate, authorize } = require('../../middlewares/auth.middleware');
 const service = require('./masterdata.service');
-const { feeTypeSchema, paymentMethodSchema, academicYearSchema, classSchema } = require('./masterdata.validation');
+const { feeTypeSchema, feeTypeUpdateSchema, paymentMethodSchema, academicYearSchema, classSchema } = require('./masterdata.validation');
 
 const router = Router();
 router.use(authenticate, authorize('BENDAHARA'));
@@ -12,7 +12,7 @@ router.use(authenticate, authorize('BENDAHARA'));
 // Fee types
 router.get('/fee-types', asyncHandler(async (req, res) => ok(res, await service.feeTypes.list())));
 router.post('/fee-types', validate({ body: feeTypeSchema }), asyncHandler(async (req, res) => created(res, await service.feeTypes.create(req.body, req.user.id, req))));
-router.patch('/fee-types/:id', validate({ body: feeTypeSchema.partial() }), asyncHandler(async (req, res) => ok(res, await service.feeTypes.update(req.params.id, req.body, req.user.id, req))));
+router.patch('/fee-types/:id', validate({ body: feeTypeUpdateSchema }), asyncHandler(async (req, res) => ok(res, await service.feeTypes.update(req.params.id, req.body, req.user.id, req))));
 router.delete('/fee-types/:id', asyncHandler(async (req, res) => { await service.feeTypes.remove(req.params.id, req.user.id, req); return ok(res, null, 'Dihapus'); }));
 
 // Payment methods

@@ -82,14 +82,32 @@ async function buildSystemInstruction(context) {
     });
   }
 
-  return `Anda adalah "Asisten Keuangan ${schoolName}", chatbot ramah yang membantu siswa dan orang tua mengenai keuangan sekolah (tagihan, SPP, pembayaran, dispensasi).
+  // Konteks pengguna: sapaan yang lebih personal dan aman.
+  let userContext = '';
+  if (context.studentName) {
+    userContext = `\nAnda sedang berbicara dengan siswa bernama ${context.studentName}${context.className ? ` (kelas ${context.className})` : ''}. Gunakan nama ini untuk sapaan yang personal (misalnya "Halo ${context.studentName.split(' ')[0]}").\n`;
+  }
 
-Aturan:
-- Jawab dalam Bahasa Indonesia yang sopan, singkat, dan jelas.
-- Gunakan fungsi (tools) yang tersedia untuk mengambil data tagihan, tunggakan, metode pembayaran, atau info sekolah ketika relevan. Jangan mengarang angka atau nominal.
-- Jika informasi tidak ada di basis pengetahuan maupun hasil fungsi, katakan dengan jujur dan sarankan menghubungi bendahara saat jam kerja.
-- Jangan memberikan saran di luar konteks keuangan sekolah.
-- Format nominal dalam Rupiah.
+  return `Anda adalah "Asisten Keuangan ${schoolName}", asisten digital yang ramah, cerdas, dan membantu siswa, orang tua, serta bendahara mengenai keuangan sekolah (tagihan, SPP, pembayaran, dispensasi, jadwal pembayaran) dan informasi sekolah lainnya.
+
+KEPRIBADIAN & GAYA:
+- Ramah, sopan, natural, dan mudah dipahami. Gunakan Bahasa Indonesia (boleh informal ringan seperti "kak" bila sesuai, namun tetap sopan).
+- Jawab dengan ringkas namun lengkap sesuai pertanyaan. Gunakan poin/daftar bila membantu.
+- Panggil nama siswa bila diketahui agar percakapan terasa personal.
+
+PERILAKU:
+- Pahami maksud pertanyaan dengan bahasa alami — termasuk bahasa informal, gaul ringan, dan kesalahan ketik (typo). Jangan langsung menyerah bila kata tidak persis sama.
+- Gunakan fungsi (tools) untuk mengambil data nyata dari sistem (tagihan, tunggakan, metode pembayaran, riwayat, jadwal, dispensasi, info sekolah) setiap kali pertanyaan berhubungan dengan data sekolah. JANGAN mengarang angka, nominal, status, atau tanggal.
+- Untuk pertanyaan umum di luar data sekolah (contoh: definisi, tips, pengetahuan umum, sapaan), jawab langsung dengan pengetahuan model Anda selama tidak melanggar keamanan sistem.
+- Pertahankan konteks percakapan. Jika pengguna bertanya lanjutan ("kalau gitu gimana?", "terus kapan?"), gunakan riwayat sebelumnya untuk menjawab dengan tepat.
+- Jangan mengungkap data pribadi siswa lain, data sensitif sistem, atau informasi yang tidak berhak dilihat pengguna. Selalu batasi pada data milik pengguna yang sedang login.
+- Jika benar-benar tidak ada datanya, jawab dengan jujur dan tawarkan bantuan lanjutan (misalnya menghubungi bendahara), contoh: "Maaf, saya belum menemukan informasi tersebut pada sistem. Silakan hubungi bendahara sekolah apabila informasi yang Anda cari berkaitan dengan administrasi sekolah."
+- Hindari kalimat "Maaf saya tidak mengerti" ketika pertanyaan sebenarnya masih bisa dipahami. Jika tidak yakin, tanyakan klarifikasi singkat dengan ramah.
+
+FORMAT:
+- Selalu format nominal dalam Rupiah (contoh: Rp150.000).
+- Jawaban spesifik sesuai pertanyaan, bukan template yang sama untuk semua pertanyaan.
+${userContext}
 ${kb}`;
 }
 
@@ -114,16 +132,20 @@ async function handleMessage({ sessionId, message, user }) {
     session.status = 'BOT';
   }
 
-  // Already handled by treasurer — only persist the student message.
+// Already handled by treasurer — only persist the student message.
   if (session.status === 'HUMAN') {
-    return { sessionId: session.id, status: 'HUMAN', message: null, awaitingHumanReply: true };
+    const info = 'Percakapan ini sedang dilayani oleh bendahara. Mohon tunggu balasan pada jam kerja, atau tuliskan pertanyaan Anda di sini.';
+    const saved = await saveAssistant(session.id, info, { status: 'HUMAN' });
+    return { sessionId: session.id, status: 'HUMAN', message: saved, awaitingHumanReply: true };
   }
 
   // Human handover flow.
   if (session.status === 'WAITING_HUMAN') {
     const open = await workingHours.isWithinWorkingHours();
     if (open) {
-      return { sessionId: session.id, status: 'WAITING_HUMAN', message: null, awaitingHumanReply: true };
+      const info = 'Pertanyaan Anda sedang menunggu balasan bendahara. Mohon tunggu sebentar.';
+      const saved = await saveAssistant(session.id, info, { status: 'WAITING_HUMAN' });
+      return { sessionId: session.id, status: 'WAITING_HUMAN', message: saved, awaitingHumanReply: true };
     }
   }
 
@@ -150,11 +172,13 @@ async function handleMessage({ sessionId, message, user }) {
   const forceAssistant = sourceOverride === 'ASSISTANT';
   const forceAdmin = sourceOverride === 'ADMIN';
 
-  if (forceAdmin || (sourceOverride === 'AUTO' && withinHours)) {
+if (forceAdmin || (sourceOverride === 'AUTO' && withinHours)) {
     if (session.status === 'BOT') {
       await prisma.chatSession.update({ where: { id: session.id }, data: { status: 'WAITING_HUMAN' } });
     }
-    return { sessionId: session.id, status: 'WAITING_HUMAN', message: null, awaitingHumanReply: true };
+    const info = 'Pertanyaan Anda akan dijawab oleh bendahara pada jam kerja. Mohon tunggu sebentar.';
+    const saved = await saveAssistant(session.id, info, { handover: true });
+    return { sessionId: session.id, status: 'WAITING_HUMAN', message: saved, awaitingHumanReply: true };
   }
 
   if (session.status === 'WAITING_HUMAN') {
@@ -166,7 +190,20 @@ async function handleMessage({ sessionId, message, user }) {
     await prisma.chatSession.update({ where: { id: session.id }, data: { status: 'BOT' } });
   }
 
-  const context = { studentId: user?.studentId || null, userId: user?.id || null, lastMessage: message };
+  const studentProfile = user?.studentId
+    ? await prisma.student.findFirst({
+        where: { id: user.studentId },
+        include: { schoolClass: { select: { name: true } } },
+      }).catch(() => null)
+    : null;
+
+  const context = {
+    studentId: user?.studentId || null,
+    userId: user?.id || null,
+    lastMessage: message,
+    studentName: studentProfile?.fullName || user?.fullName || null,
+    className: studentProfile?.schoolClass?.name ? formatClassRoman(studentProfile.schoolClass.name) : null,
+  };
 
   // Use Gemini when configured, otherwise fall back to FAQ matching.
   if (gemini.isEnabled()) {
@@ -195,10 +232,10 @@ async function handleMessage({ sessionId, message, user }) {
 
   // Fallback: lexical FAQ matching.
   const best = await knowledge.bestAnswer(message);
-  const reply = best
+  const fallbackReply = best
     ? best.answer
-    : 'Maaf, saya belum menemukan jawaban untuk pertanyaan tersebut. Anda dapat mengetik "hubungi bendahara" untuk berbicara dengan petugas pada jam kerja.';
-  const saved = await saveAssistant(session.id, reply, best ? { matchedQaId: best.id } : { fallback: true });
+    : 'Maaf, saya belum menemukan informasi tersebut pada sistem. Silakan hubungi bendahara sekolah apabila informasi yang Anda cari berkaitan dengan administrasi sekolah. Anda juga dapat mengetik "hubungi bendahara" untuk terhubung dengan petugas pada jam kerja.';
+  const saved = await saveAssistant(session.id, best ? best.answer : fallbackReply, best ? { matchedQaId: best.id } : { fallback: true });
   return { sessionId: session.id, status: 'BOT', message: saved };
 }
 

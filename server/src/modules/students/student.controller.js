@@ -1,6 +1,8 @@
 const { asyncHandler } = require('../../core/asyncHandler');
 const { ok, created, paginated } = require('../../core/ApiResponse');
+const { ApiError } = require('../../core/ApiError');
 const service = require('./student.service');
+const { importStudents: runImport, buildTemplateWorkbook } = require('./student.import.service');
 
 const list = asyncHandler(async (req, res) => {
   const { items, ...meta } = await service.list(req.validatedQuery);
@@ -45,6 +47,19 @@ const toggleAccount = asyncHandler(async (req, res) => {
 const nextNis = asyncHandler(async (req, res) => {
   const nis = await service.generateNextNis();
   return ok(res, { nis });
+});
+
+const importStudents = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('File Excel wajib diunggah');
+  const report = await runImport(req.file.buffer, req.user.id, req);
+  return ok(res, report, 'Import siswa selesai');
+});
+
+const downloadTemplate = asyncHandler(async (req, res) => {
+  const buffer = await buildTemplateWorkbook();
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="template-import-siswa-pospay.xlsx"');
+  res.send(Buffer.from(buffer));
 });
 
 const addStudent = async (req, res) => {
@@ -120,4 +135,4 @@ const updateStudent = async (req, res) => {
     res.status(500).json({ error: "Gagal menyimpan perubahan." });
   }
 };
-module.exports = { list, detail, create, update, remove, lookupByNisn, resetPassword, toggleAccount, nextNis };
+module.exports = { list, detail, create, update, remove, lookupByNisn, resetPassword, toggleAccount, nextNis, importStudents, downloadTemplate };

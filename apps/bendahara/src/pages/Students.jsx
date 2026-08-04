@@ -96,7 +96,7 @@ export default function Students() {
   const toast = useToast();
   const fileRef = useRef(null);
   const originalNisnRef = useRef('');
-  
+
   const [items, setItems] = useState([]);
   const [meta, setMeta] = useState(null);
   const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0 });
@@ -109,6 +109,8 @@ export default function Students() {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
   const [confirm, setConfirm] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [importReport, setImportReport] = useState(null);
 
   const [isSearchingNisn, setIsSearchingNisn] = useState(false);
   const [nisnMessage, setNisnMessage] = useState('');
@@ -162,7 +164,12 @@ export default function Students() {
     else api.get('/masterdata/classes').then(({ data }) => setClasses(data.data)).catch(() => {});
   }, []);
 
-  const openCreate = () => { setModal({ mode: 'create' }); };
+  const openCreate = () => {
+    if (import.meta.env.DEV) {
+      console.debug('[Students] Tombol Tambah Siswa diklik. Set modal ke mode: create');
+    }
+    setModal({ mode: 'create' });
+  };
 
   // 1. Perbaikan Navigasi Icon Edit (Fetch 1 Kali Tanpa Modal Kosong)
   const openEdit = async (s) => {
@@ -172,7 +179,7 @@ export default function Students() {
       // Mengambil data terbaru dari server, ignore cache
       const { data } = await api.get(`/students/${s.id}?t=${new Date().getTime()}`);
       const freshData = data?.data || s;
-      
+
       setForm({
         id: freshData.id,
         nis: freshData.nis || '',
@@ -185,7 +192,7 @@ export default function Students() {
         phone: freshData.phone || '',
         address: freshData.address || '',
       });
-      
+
       originalNisnRef.current = freshData.nisn || '';
       setErrors({});
       setNisnMessage('');
@@ -251,16 +258,16 @@ export default function Students() {
   const save = async (e) => {
     e.preventDefault();
     if (modal?.mode !== 'edit' || saving) return;
-    
+
     const nextErrors = validateForm();
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       return;
     }
-    
+
     setSaving(true);
     setErrors({});
-    
+
     try {
       const payload = {
         nis: form.nis.trim(),
@@ -275,10 +282,10 @@ export default function Students() {
       };
 
       await api.patch(`/students/${form.id}`, payload);
-      
+
       toast.success('Data siswa berhasil diperbarui.');
       setModal(null);
-      
+
       // 5. Update UI Sinkronisasi (Invalidasi cache data tabel)
       load();
       loadStats();
@@ -312,42 +319,46 @@ export default function Students() {
     }
   };
 
-  const downloadTemplate = () => {
-    const header = 'NIS,NISN,Nama Lengkap,Kelas (contoh: 7A),Jenis Kelamin (L/P),Nama Orang Tua,No HP Orang Tua,Alamat\n';
-    const sample = '240101001,,Nama Siswa Contoh,7A,L,Nama Orang Tua,081234567890,Alamat lengkap\n';
-    const blob = new Blob([header + sample], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'template-import-siswa-pospay.csv';
-    a.click();
-    URL.revokeObjectURL(url);
+  const downloadTemplate = async () => {
+    try {
+      const res = await api.get('/students/template', { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'template-import-siswa-pospay.xlsx';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(apiError(err, 'Gagal mengunduh template'));
+    }
   };
 
   const handleImport = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!/\.(xlsx|xls)$/i.test(file.name)) {
+      toast.error('Format file harus .xlsx atau .xls');
+      e.target.value = '';
+      return;
+    }
+    setImporting(true);
+    setImportReport(null);
     try {
-      const text = await file.text();
-      const lines = text.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('NIS'));
-      let ok = 0;
-      for (const line of lines) {
-        const [nis, nisn, fullName, className, gender, parentName, parentPhone, address] = line.split(',').map((c) => c.trim());
-        if (!nis || !fullName) continue;
-        const cls = classes.find((c) => c.name === className);
-        await api.post('/students', {
-          nis, nisn: nisn || '', fullName, classId: cls?.id || '', gender: gender || undefined,
-          parentName: parentName || '', parentPhone: parentPhone || '', address: address || '',
-          password: nis.length >= 6 ? nis : `${nis}123456`.slice(0, 12), createAccount: true,
-        });
-        ok += 1;
-      }
-      toast.success(`${ok} siswa berhasil diimpor`);
-      load(); loadStats();
+      const formData = new FormData();
+      formData.append('file', file);
+      const { data } = await api.post('/students/import', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      setImportReport(data.data);
+      toast.success(`Import selesai: ${data.data.imported} siswa berhasil diimpor`);
+      load();
+      loadStats();
     } catch (err) {
       toast.error(apiError(err, 'Import gagal'));
+    } finally {
+      setImporting(false);
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   return (
@@ -371,10 +382,10 @@ export default function Students() {
           <button type="button" onClick={openCreate} className="inline-flex items-center gap-2 rounded-lg bg-pospay px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-pospay-700">
             <Icon.Plus width={18} height={18} /> Tambah Siswa
           </button>
-          <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-2 rounded-lg border border-pospay/30 bg-white px-4 py-2.5 text-sm font-medium text-pospay hover:bg-pospay-50 dark:border-blue-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:bg-slate-700">
-            <Icon.Upload width={18} height={18} /> Import Data
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={importing} className="inline-flex items-center gap-2 rounded-lg border border-pospay/30 bg-white px-4 py-2.5 text-sm font-medium text-pospay hover:bg-pospay-50 disabled:opacity-60 dark:border-blue-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:bg-slate-700">
+            <Icon.Upload width={18} height={18} /> {importing ? 'Mengimpor...' : 'Import Data'}
           </button>
-          <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={handleImport} />
+          <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImport} />
           <button type="button" onClick={downloadTemplate} className="inline-flex items-center gap-2 rounded-lg border border-pospay/30 bg-white px-4 py-2.5 text-sm font-medium text-pospay hover:bg-pospay-50 dark:border-blue-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:bg-slate-700">
             <Icon.Download width={18} height={18} /> Download Template
           </button>
@@ -517,6 +528,61 @@ export default function Students() {
             </Field>
           </div>
         </form>
+      </Modal>
+
+      {/* MODAL LAPORAN IMPORT */}
+      <Modal
+        open={!!importReport}
+        onClose={() => setImportReport(null)}
+        title="Laporan Import Siswa"
+        footer={
+          <>
+            <button type="button" className="btn-primary" onClick={() => setImportReport(null)}>Tutup</button>
+          </>
+        }
+      >
+        {importReport && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-center">
+                <p className="text-2xl font-bold text-slate-900">{importReport.total}</p>
+                <p className="text-xs text-slate-500">Total Baris</p>
+              </div>
+              <div className="rounded-lg border border-emerald-100 bg-emerald-50 p-3 text-center">
+                <p className="text-2xl font-bold text-emerald-700">{importReport.imported}</p>
+                <p className="text-xs text-emerald-600">Berhasil Diimpor</p>
+              </div>
+              <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-center">
+                <p className="text-2xl font-bold text-blue-700">{importReport.accountsCreated}</p>
+                <p className="text-xs text-blue-600">Akun Login Dibuat</p>
+              </div>
+              <div className="rounded-lg border border-amber-100 bg-amber-50 p-3 text-center">
+                <p className="text-2xl font-bold text-amber-700">{importReport.skipped}</p>
+                <p className="text-xs text-amber-600">Dilewati</p>
+              </div>
+            </div>
+
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Password login siswa menggunakan format <strong>NIS-KELAS</strong> (contoh: <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">240101001-7A</code>).
+            </p>
+
+            {importReport.errors && importReport.errors.length > 0 && (
+              <div>
+                <p className="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Detail Baris yang Dilewati:</p>
+                <div className="max-h-60 space-y-2 overflow-y-auto rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  {importReport.errors.map((err, i) => (
+                    <div key={i} className="rounded-md border border-slate-100 bg-white p-2 text-xs">
+                      <p className="font-semibold text-slate-700">Baris {err.row} — {err.nis || '(tanpa NIS)'} {err.fullName && `(${err.fullName})`}</p>
+                      <ul className="mt-1 list-inside list-disc text-slate-500">
+                        {err.errors.map((msg, j) => <li key={j}>{msg}</li>)}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
 
       <ConfirmDialog

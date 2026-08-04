@@ -13,6 +13,13 @@ const dashboard = asyncHandler(async (req, res) => {
   return ok(res, data, 'Beranda siswa');
 });
 
+// Semua data awal form dispensasi siswa dikirim dalam satu respons agar tidak
+// ada request ke endpoint bendahara ketika siswa membuka form ini.
+const dispensationForm = asyncHandler(async (req, res) => {
+  const data = await portalService.dispensationForm(req.user);
+  return ok(res, data, 'Data form dispensasi');
+});
+
 const listBills = asyncHandler(async (req, res) => {
   const { items, ...meta } = await portalService.listBills(req.user, req.query);
   return ok(res, items, 'Tagihan saya', meta);
@@ -82,6 +89,7 @@ const listDispensations = asyncHandler(async (req, res) => {
 
 module.exports = {
   dashboard,
+  dispensationForm,
   listBills,
   billDetail,
   paymentMethods,

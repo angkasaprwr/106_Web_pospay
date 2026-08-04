@@ -16,14 +16,58 @@ const emptyForm = {
   isActive: true,
 };
 
+const MAX_FEE_DEFAULT_AMOUNT = 200000;
+const MIN_FEE_DEFAULT_AMOUNT = 1;
+
+/** Ambil hanya karakter angka dari input, buang format Rupiah (Rp, titik, koma). */
+function feeAmountDigits(value) {
+  return String(value || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+}
+
+/** Format angka menjadi tampilan Rupiah Indonesia (contoh: 150000 -> "150.000"). */
+function formatFeeAmountInput(value) {
+  const digits = feeAmountDigits(value);
+  if (!digits) return '';
+  return Number(digits).toLocaleString('id-ID');
+}
+
+/**
+ * Validasi real-time nominal default jenis tagihan:
+ * - boleh kosong (dianggap 0 / tidak ditentukan, mempertahankan perilaku lama)
+ * - jika diisi wajib bilangan bulat antara Rp1 dan Rp200.000
+ */
+function validateFeeAmount(raw) {
+  const digits = feeAmountDigits(raw);
+  if (!digits) return { valid: true, error: '' };
+  const num = Number(digits);
+  if (!Number.isInteger(num)) {
+    return { valid: false, error: 'Nominal harus berupa bilangan bulat' };
+  }
+  if (num < MIN_FEE_DEFAULT_AMOUNT) {
+    return { valid: false, error: `Nominal minimal Rp${MIN_FEE_DEFAULT_AMOUNT.toLocaleString('id-ID')}.` };
+  }
+  if (num > MAX_FEE_DEFAULT_AMOUNT) {
+    return { valid: false, error: 'Nominal jenis tagihan tidak boleh melebihi Rp200.000.' };
+  }
+  return { valid: true, error: '' };
+}
+
 export default function FeeTypeManagementSection({ onFeeTypesChange }) {
   const toast = useToast();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState(emptyForm);
+  const [amountError, setAmountError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(null);
+
+  const handleAmountChange = (raw) => {
+    const { valid, error } = validateFeeAmount(raw);
+    setAmountError(valid ? '' : error);
+    // Simpan berupa digit murni (tanpa format) agar nilai yang dikirim ke API tetap angka.
+    setForm({ ...form, defaultAmount: feeAmountDigits(raw) });
+  };
 
   const loadFeeTypes = useCallback(async () => {
     setLoading(true);
@@ -45,6 +89,7 @@ export default function FeeTypeManagementSection({ onFeeTypesChange }) {
 
   const openCreate = () => {
     setForm(emptyForm);
+    setAmountError('');
     setModal({ mode: 'create' });
   };
 
@@ -57,6 +102,7 @@ export default function FeeTypeManagementSection({ onFeeTypesChange }) {
       isRecurring: f.isRecurring,
       isActive: f.isActive,
     });
+    setAmountError('');
     setModal({ mode: 'edit', data: f });
   };
 
@@ -64,6 +110,13 @@ export default function FeeTypeManagementSection({ onFeeTypesChange }) {
     e?.preventDefault();
     if (!form.code.trim() || !form.name.trim()) {
       toast.error('Kode dan nama jenis tagihan wajib diisi');
+      return;
+    }
+    // Validasi akhir nominal (double-check) sebelum mengirim ke API.
+    const { valid, error } = validateFeeAmount(form.defaultAmount);
+    if (!valid) {
+      setAmountError(error);
+      toast.error(error);
       return;
     }
     setSaving(true);
@@ -224,7 +277,7 @@ export default function FeeTypeManagementSection({ onFeeTypesChange }) {
             <button type="button" className="btn-secondary" onClick={() => setModal(null)}>
               Batal
             </button>
-            <button type="button" className="btn-primary" onClick={save} disabled={saving}>
+            <button type="button" className="btn-primary" onClick={save} disabled={saving || !!amountError}>
               {saving ? <Spinner size={16} className="text-white" /> : 'Simpan'}
             </button>
           </>
@@ -261,15 +314,25 @@ export default function FeeTypeManagementSection({ onFeeTypesChange }) {
               placeholder="Keterangan jenis tagihan (opsional)"
             />
           </Field>
-          <Field label="Nominal Default (Rp)">
-            <input
-              type="number"
-              min="0"
-              className="input"
-              value={form.defaultAmount}
-              onChange={(e) => setForm({ ...form, defaultAmount: e.target.value })}
-              placeholder="150000"
-            />
+          <Field label="Nominal Default (Rp)" error={amountError}>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
+                Rp
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                min="1"
+                max="200000"
+                maxLength={10}
+                className={`input pl-9 ${amountError ? 'border-red-400 focus:border-red-500 focus:ring-red-100' : ''}`}
+                value={formatFeeAmountInput(form.defaultAmount)}
+                onChange={(e) => handleAmountChange(e.target.value)}
+                placeholder="1 - 200.000"
+                aria-invalid={!!amountError}
+              />
+            </div>
+            <p className="mt-1 text-xs text-slate-400">Maksimal nominal default adalah Rp200.000 (bilangan bulat). Kosongkan jika belum ditentukan.</p>
           </Field>
           <div className="flex flex-wrap gap-6">
             <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">

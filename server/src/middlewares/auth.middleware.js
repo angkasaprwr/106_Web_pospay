@@ -66,6 +66,13 @@ const authenticate = asyncHandler(async (req, res, next) => {
     role: user.role,
     studentId: user.student?.id || null,
   };
+  if (!env.isProd) {
+    logger.debug('Authentication succeeded', {
+      route: `${req.method} ${req.originalUrl}`,
+      role: req.user.role,
+      hasStudentProfile: Boolean(req.user.studentId),
+    });
+  }
   next();
 });
 
@@ -74,7 +81,20 @@ function authorize(...roles) {
   return (req, res, next) => {
     if (!req.user) return next(ApiError.unauthorized());
     if (roles.length && !roles.includes(req.user.role)) {
+      if (!env.isProd) {
+        logger.debug('Authorization denied', {
+          route: `${req.method} ${req.originalUrl}`,
+          role: req.user.role,
+          allowedRoles: roles,
+        });
+      }
       return next(ApiError.forbidden('Anda tidak memiliki izin untuk aksi ini'));
+    }
+    if (!env.isProd) {
+      logger.debug('Authorization succeeded', {
+        route: `${req.method} ${req.originalUrl}`,
+        role: req.user.role,
+      });
     }
     next();
   };

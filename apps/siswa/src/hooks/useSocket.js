@@ -24,6 +24,9 @@ export function useSocket(handlers = {}) {
     const socket = io(resolveSocketUrl(), {
       path: '/socket.io',
       auth: { token },
+      // React Strict Mode menjalankan setup lalu cleanup satu kali tambahan pada
+      // development. Jangan membuka koneksi sebelum setup tersebut stabil.
+      autoConnect: false,
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: Infinity,
@@ -31,6 +34,8 @@ export function useSocket(handlers = {}) {
       reconnectionDelayMax: 5000,
       timeout: 20000,
     });
+
+    const connectTimer = window.setTimeout(() => socket.connect(), 0);
 
     const bind = (event, fn) => {
       if (typeof fn !== 'function') return;
@@ -42,6 +47,7 @@ export function useSocket(handlers = {}) {
     const unbinds = Object.entries(handlersRef.current).map(([event, fn]) => bind(event, fn));
 
     return () => {
+      window.clearTimeout(connectTimer);
       unbinds.forEach((off) => off?.());
       socket.disconnect();
     };

@@ -56,10 +56,29 @@ const toolDeclarations = [
       },
     },
   },
-  {
+{
     name: 'getSchoolInfo',
     adminRunnable: true,
     description: 'Mengambil informasi profil sekolah seperti nama, alamat, telepon, dan email.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'getMyDispensations',
+    adminRunnable: false,
+    description:
+      'Mengambil daftar pengajuan dispensasi (keringanan, potongan, atau penundaan) milik siswa yang sedang login beserta statusnya (Menunggu, Disetujui, Ditolak). Gunakan saat siswa bertanya tentang dispensasi, keringanan, potongan, atau penundaan pembayaran.',
+    parameters: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'], description: 'Filter status dispensasi' },
+      },
+    },
+  },
+  {
+    name: 'getMyPaymentSchedule',
+    adminRunnable: false,
+    description:
+      'Mengambil jadwal pembayaran/tagihan yang akan datang (belum lunas) milik siswa yang sedang login, termasuk jenis tagihan, periode, nominal jatuh tempo, dan tanggal jatuh tempo. Gunakan untuk menjawab pertanyaan tentang jadwal pembayaran yang harus dibayar.',
     parameters: { type: 'object', properties: {} },
   },
 ];
@@ -167,7 +186,65 @@ async function getSchoolInfo() {
   };
 }
 
-const handlers = { getMyBills, getMyOutstandingTotal, getPaymentMethods, getMyPaymentHistory, getPaymentStatus, getSchoolInfo };
+async function getMyDispensations(args, context) {
+  if (!context.studentId) return { error: 'Informasi dispensasi hanya tersedia untuk akun siswa.' };
+  const where = { studentId: context.studentId };
+  if (args.status) where.status = args.status;
+  const dispensations = await prisma.dispensation.findMany({
+    where,
+    include: { bill: { include: { feeType: true } } },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!dispensations.length) {
+    return { error: 'Tidak ada pengajuan dispensasi untuk siswa ini.' };
+  }
+  const typeLabel = { WAIVER: 'Keringanan', DISCOUNT: 'Potongan', POSTPONE: 'Penundaan' };
+  const statusLabel = { PENDING: 'Menunggu', APPROVED: 'Disetujui', REJECTED: 'Ditolak' };
+  return {
+    count: dispensations.length,
+    dispensations: dispensations.map((d) => ({
+      jenis: typeLabel[d.type] || d.type,
+      tagihan: d.bill?.feeType?.name ? `${d.bill.feeType.name}${d.bill.period ? ` (${d.bill.period})` : ''}` : '-',
+      nominal: formatIDR(d.amount),
+      alasan: d.reason,
+      status: statusLabel[d.status] || d.status,
+      tanggalPengajuan: new Date(d.createdAt).toLocaleDateString('id-ID'),
+      catatan: d.reviewNote || '-',
+    })),
+  };
+}
+
+async function getMyPaymentSchedule(args, context) {
+  if (!context.studentId) return { error: 'Jadwal pembayaran hanya tersedia untuk akun siswa.' };
+  const bills = await prisma.bill.findMany({
+    where: { studentId: context.studentId, status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] } },
+    include: { feeType: true },
+    orderBy: { dueDate: 'asc' },
+  });
+  if (!bills.length) return { error: 'Saat ini tidak ada jadwal pembayaran yang belum lunas.' };
+  return {
+    count: bills.length,
+    jadwal: bills.map((b) => ({
+      jenis: b.feeType.name,
+      periode: b.period || '-',
+      nominal: formatIDR(b.amount),
+      sisa: formatIDR(outstanding(b)),
+      jatuhTempo: b.dueDate ? new Date(b.dueDate).toLocaleDateString('id-ID') : '-',
+      status: b.status,
+    })),
+  };
+}
+
+const handlers = {
+  getMyBills,
+  getMyOutstandingTotal,
+  getPaymentMethods,
+  getMyPaymentHistory,
+  getPaymentStatus,
+  getSchoolInfo,
+  getMyDispensations,
+  getMyPaymentSchedule,
+};
 
 async function executeTool(name, args, context) {
   const handler = handlers[name];

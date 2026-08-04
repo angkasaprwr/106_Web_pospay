@@ -13,6 +13,7 @@ const attachmentUpload = uploader('dispensations');
 router.use(authenticate, authorize('SISWA'));
 
 router.get('/dashboard', controller.dashboard);
+router.get('/dispensation-form', controller.dispensationForm);
 router.get('/bills', controller.listBills);
 router.get('/bills/:id', controller.billDetail);
 router.get('/payment-methods', controller.paymentMethods);

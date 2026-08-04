@@ -77,6 +77,34 @@ async function dashboard(user) {
   };
 }
 
+async function dispensationForm(user) {
+  const student = await resolveStudent(user);
+  const bills = await prisma.bill.findMany({
+    where: {
+      studentId: student.id,
+      status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] },
+    },
+    include: { feeType: true },
+    orderBy: { dueDate: 'asc' },
+  });
+
+  return {
+    student: {
+      fullName: student.fullName,
+      nis: student.nis,
+      className: student.schoolClass?.name || null,
+    },
+    bills: bills.map((bill) => ({
+      id: bill.id,
+      title: bill.description || bill.feeType?.name || 'Tagihan',
+      feeType: bill.feeType ? { name: bill.feeType.name } : null,
+      remainingAmount: outstanding(bill),
+      dueDate: bill.dueDate,
+    })),
+    submittedAt: new Date().toISOString(),
+  };
+}
+
 async function listBills(user, query) {
   const student = await resolveStudent(user);
   const where = { studentId: student.id };
@@ -206,6 +234,7 @@ async function catalogSyncVersion(user) {
 module.exports = {
   resolveStudent,
   dashboard,
+  dispensationForm,
   listBills,
   billDetail,
   listPayments,

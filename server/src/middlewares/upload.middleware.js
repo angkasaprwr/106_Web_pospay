@@ -32,6 +32,27 @@ const imageAndPdfFilter = (req, file, cb) => {
   cb(ApiError.badRequest('Tipe file tidak didukung (hanya JPG, PNG, WEBP, PDF)'));
 };
 
+/** Excel upload sebagai memory buffer (tidak disimpan ke disk). */
+const excelFilter = (req, file, cb) => {
+  const allowed = [
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
+    'application/vnd.ms-excel', // .xls
+  ];
+  const ext = (path.extname(file.originalname) || '').toLowerCase();
+  const extOk = ['.xlsx', '.xls'].includes(ext);
+  if (allowed.includes(file.mimetype) || extOk) return cb(null, true);
+  cb(ApiError.badRequest('Tipe file tidak didukung (hanya .xlsx atau .xls)'));
+};
+
+/** Multer memory storage untuk import file (tidak menyimpan ke disk). */
+function excelUploader(maxSizeMb = 10) {
+  return multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: maxSizeMb * 1024 * 1024 },
+    fileFilter: excelFilter,
+  });
+}
+
 function uploader(subfolder = 'misc', filter = imageAndPdfFilter) {
   return multer({
     storage: buildStorage(subfolder),
@@ -45,4 +66,4 @@ function publicUrl(subfolder, filename) {
   return `/uploads/${subfolder}/${filename}`;
 }
 
-module.exports = { uploader, publicUrl, uploadRoot };
+module.exports = { uploader, publicUrl, uploadRoot, excelUploader };

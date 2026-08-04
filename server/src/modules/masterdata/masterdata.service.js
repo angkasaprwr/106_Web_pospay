@@ -8,6 +8,23 @@ function notifyCatalog(reason, extra = {}) {
   emitCatalogChanged({ reason, ...extra });
 }
 
+const MAX_FEE_DEFAULT_AMOUNT = 200000;
+const MIN_FEE_DEFAULT_AMOUNT = 1;
+
+/**
+ * Defense-in-depth: pastikan nominal default jenis tagihan selalu dalam
+ * rentang Rp1 - Rp200.000 (bilangan bulat). Nilai 0 diperbolehkan untuk
+ * menandakan nominal default belum ditentukan. Diterapkan baik saat Create
+ * maupun Update sehingga manipulasi request API tetap tertahan.
+ */
+function assertValidFeeDefaultAmount(value) {
+  const amount = Number(value == null ? 0 : value);
+  if (amount === 0) return;
+  if (!Number.isInteger(amount) || amount < MIN_FEE_DEFAULT_AMOUNT || amount > MAX_FEE_DEFAULT_AMOUNT) {
+    throw ApiError.badRequest('Nominal jenis tagihan tidak boleh melebihi Rp200.000 dan minimal Rp1 (bilangan bulat).');
+  }
+}
+
 function withSchoolAccountDefaults(data = {}) {
   const next = { ...data };
   if (next.channel === 'QRIS' || next.paymentType === 'QRIS_MIDTRANS' || next.channel === 'TRANSFER' || next.paymentType === 'TRANSFER_MIDTRANS') {
@@ -26,12 +43,14 @@ function withSchoolAccountDefaults(data = {}) {
 const feeTypes = {
   list: () => prisma.feeType.findMany({ orderBy: { name: 'asc' } }),
   create: async (data, actorId, req) => {
+    assertValidFeeDefaultAmount(data.defaultAmount);
     const item = await prisma.feeType.create({ data });
     await recordAudit({ userId: actorId, action: 'CREATE', entity: 'FeeType', entityId: item.id, req });
     notifyCatalog('fee_type_created', { feeTypeId: item.id });
     return item;
   },
   update: async (id, data, actorId, req) => {
+    if (data.defaultAmount !== undefined) assertValidFeeDefaultAmount(data.defaultAmount);
     const item = await prisma.feeType.update({ where: { id }, data });
     await recordAudit({ userId: actorId, action: 'UPDATE', entity: 'FeeType', entityId: id, req });
     notifyCatalog('fee_type_updated', { feeTypeId: id });

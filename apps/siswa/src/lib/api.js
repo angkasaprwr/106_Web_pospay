@@ -4,6 +4,11 @@ const baseURL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 export const api = axios.create({ baseURL, withCredentials: true });
 
+const isDev = import.meta.env.DEV;
+const debugAuth = (message, detail = {}) => {
+  if (isDev) console.debug(`[Auth] ${message}`, detail);
+};
+
 const TOKEN_KEY = 'pospay_siswa_token';
 const REFRESH_KEY = 'pospay_siswa_refresh';
 
@@ -47,34 +52,31 @@ function markSessionError(error) {
 api.interceptors.request.use((config) => {
   const token = getToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  debugAuth('request', { url: config.url, hasSession: Boolean(token) });
   return config;
 });
 
 let refreshing = null;
 
-function isForbiddenRoleError(error) {
-  const status = error.response?.status;
-  const message = error.response?.data?.message || '';
-  return status === 403 && message.toLowerCase().includes('izin');
-}
-
 api.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    debugAuth('response', { url: res.config.url, status: res.status });
+    return res;
+  },
   async (error) => {
     const original = error.config;
+    const status = error.response?.status;
+    debugAuth('response failed', { url: original?.url, status: status || 'network' });
 
-    if (isForbiddenRoleError(error)) {
-      clearAuthSession();
-      if (!window.location.pathname.includes('/login')) {
-        window.location.href = '/login';
-      }
-      return Promise.reject(markSessionError(error));
-    }
+    // 403 berarti token sudah terautentikasi, tetapi tidak berhak pada resource
+    // tersebut. Jangan menghapus sesi atau mengarahkan pengguna ke login.
+    if (status === 403) return Promise.reject(error);
 
-    if (error.response?.status === 401 && !original._retry && !original.url.includes('/auth/')) {
+    if (status === 401 && !original?._retry && !original?.url?.includes('/auth/')) {
       original._retry = true;
       const storedRefresh = getRefreshToken();
       if (!storedRefresh) {
+        debugAuth('redirect login: refresh token tidak tersedia', { url: original?.url });
         clearAuthSession();
         if (!window.location.pathname.includes('/login')) window.location.href = '/login';
         return Promise.reject(markSessionError(error));
@@ -88,6 +90,7 @@ api.interceptors.response.use(
         if (newToken) {
           setAuthSession({ accessToken: newToken, refreshToken: newRefresh });
           if (data?.data?.user?.role && data.data.user.role !== 'SISWA') {
+            debugAuth('redirect login: role bukan SISWA', { role: data.data.user.role });
             clearAuthSession();
             window.location.href = '/login';
             return Promise.reject(error);
@@ -97,6 +100,7 @@ api.interceptors.response.use(
         }
       } catch (e) {
         refreshing = null;
+        debugAuth('redirect login: refresh token ditolak', { url: original?.url });
         clearAuthSession();
         if (!window.location.pathname.includes('/login')) window.location.href = '/login';
       }
