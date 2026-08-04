@@ -111,7 +111,7 @@ async function syncMidtransKeysToPaymentMethods() {
         midtransServerKey: sk,
         midtransClientKey: ck,
         productionMode: false,
-        merchantId: env.midtrans.merchantId || 'M852853652',
+        merchantId: env.midtrans.merchantId || 'M567423661',
         gateway: 'midtrans',
         accountNo: '6513009817',
         accountName: 'PAPK SMP PUSPONEGORO BREBES',
@@ -157,7 +157,7 @@ async function syncMidtransKeysToPaymentMethods() {
       midtransServerKey: sk,
       midtransClientKey: ck,
       productionMode: isProduction,
-      merchantId: env.midtrans.merchantId || 'M852853652',
+      merchantId: env.midtrans.merchantId || 'M567423661',
       gateway: 'midtrans',
       accountNo: '6513009817',
       accountName: 'PAPK SMP PUSPONEGORO BREBES',
@@ -282,7 +282,7 @@ async function applyMidtransKeysFromMethod(data = {}) {
   persistMidtransKeysToEnv({
     serverKey: sk,
     clientKey: ck,
-    merchantId: data.merchantId || 'M852853652',
+    merchantId: data.merchantId || 'M567423661',
     isProduction,
   });
   const synced = await syncMidtransKeysToPaymentMethods();
