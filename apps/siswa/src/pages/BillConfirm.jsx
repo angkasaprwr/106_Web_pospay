@@ -448,10 +448,14 @@ export default function BillConfirm() {
         );
         await initLegacyCashlessPayment(saved, billData, methodData, amount);
       }
-    } catch (e) {
+} catch (e) {
       const msg = apiError(e) || '';
-      // Jangan tampilkan error Midtrans 401 mentah ke orang tua — hapus draft paymentId lalu coba ulang once
-      if (/Unknown Merchant|401|server_key|Gagal membuat transaksi Midtrans/i.test(msg)) {
+      // Hanya fallback ke sandbox saat backend masih mode development dan error berasal
+      // dari konfigurasi QRIS (key invalid / belum dikonfigurasi). Di Production, tampilkan
+      // pesan error yang jelas dari backend tanpa fallback sandbox.
+      const isConfigError = /Unknown Merchant|401|server_key|Gagal membuat transaksi Midtrans|belum dikonfigurasi/i.test(msg);
+      const isProductionFallback = /QRIS belum tersedia pada merchant/i.test(msg);
+      if (isConfigError && !isProductionFallback) {
         const savedRetry = loadBillPaymentDraft();
         if (savedRetry?.paymentId) {
           const cleared = { ...savedRetry };

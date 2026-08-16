@@ -1,34 +1,31 @@
-# TODO — Import Data Siswa (POSPAY)
+# TODO — Perbaikan Validasi Nominal & AI Chatbot (POSPAY)
 
 ## Goal
-Bendahara mengimpor data siswa dari file Excel (.xlsx/.xls) → otomatis membuat data siswa + akun login (username=NIS, password=NIS-KELAS, bcrypt-hash) dalam satu transaksi atomik, dengan validasi, laporan hasil, dan progress indicator.
+1. Validasi nominal jenis tagihan (maks Rp200.000, min Rp1) pada frontend & backend.
+2. Peningkatan AI Chatbot mode Assistant agar open-domain, kontekstual, multi-turn.
 
-## Backend (server/src/modules/students)
-- [x] Buat `student.import.service.js` (parser Excel + validasi + laporan)
-- [x] Tambah endpoint `POST /students/import` di `student.routes.js`
-- [x] Tambah controller `importStudents` di `student.controller.js`
-- [x] Tambah upload middleware (multer memory) untuk .xlsx/.xls di route
-- [x] Tambah endpoint `GET /students/template` (unduh template .xlsx via exceljs)
+## Modul 1: Validasi Nominal Jenis Tagihan (maks Rp200.000)
+- [ ] Backend: `masterdata.validation.js` — konstanta MAX/MIN + validasi `feeTypeSchema.defaultAmount`
+- [ ] Backend: `bill.validation.js` — validasi `amount` create/bulk/update
+- [ ] Backend: `masterdata.service.js` — guard nominal di `feeTypes.create/update`
+- [ ] Backend: `bill.service.js` — guard nominal di `create/bulkCreate/update`
+- [ ] Frontend: `FeeTypeManagementSection.jsx` — format Rupiah, validasi real-time, disable tombol, max/min
+- [ ] Frontend: `DaftarTagihanTab.jsx` — validasi nominal Buat/Bulk/Edit Tagihan
 
-## Frontend (apps/bendahara/src/pages/Students.jsx)
-- [x] Ubah `handleImport` menjadi upload .xlsx via FormData
-- [x] Tambah progress indicator / loading state (`importing`)
-- [x] Tambah modal ringkasan hasil import (`importReport`)
-- [x] Perbarui `downloadTemplate` menjadi unduh .xlsx dari endpoint backend
+## Modul 2: AI Chatbot
+- [ ] Backend: `chatbot.service.js` — tulis ulang system prompt (open-domain, konteks, sopan)
+- [ ] Backend: `knowledge.service.js` — perbaiki fallback agar tidak selalu "tidak mengerti"
 
 ## Testing
-- [ ] Import 1 data siswa
-- [ ] Import puluhan-ratusan data
-- [ ] Import data lengkap
-- [ ] Import data kosong
-- [ ] Import NIS duplikat
-- [ ] Import username sudah ada
-- [ ] Import format salah
-- [ ] Import header tidak sesuai
-- [ ] Import file besar
-- [ ] Import data valid semua
-- [ ] Import data campuran
-- [ ] Login akun baru (username=NIS, password=NIS-KELAS)
-- [ ] Verifikasi password hash
-- [ ] Verifikasi relasi & rollback
-- [ ] Verifikasi tidak ada error di console/server
+- [ ] Tambah nominal < 200.000
+- [ ] Tambah nominal tepat 200.000
+- [ ] Tambah nominal > 200.000 (ditolak)
+- [ ] Edit nominal > 200.000 (ditolak)
+- [ ] Validasi frontend (browser)
+- [ ] Validasi backend/API (Postman)
+- [ ] Chatbot pembayaran sekolah
+- [ ] Chatbot pertanyaan umum
+- [ ] Chatbot multi-turn
+- [ ] Chatbot typo ringan
+- [ ] Chatbot info tidak tersedia
+- [ ] Regression test modul lain

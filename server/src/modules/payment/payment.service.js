@@ -318,33 +318,27 @@ async function createMidtransPayment(input, actor, req) {
         logger.warn('Snap createTransaction opsional gagal (QR Core tetap dipakai)', snapErr.message);
         //snapPayload = null;
       }
-    } catch (coreErr) {
-      // Coba ulang dengan MIDTRANS_SANDBOX_* jika tersedia
-      const sandboxMethod = midtransGateway.withSandboxKeys(method);
-      if (sandboxMethod) {
-        try {
-          const sandboxOrderId = `${orderId}-SB`;
-          charge = await midtransGateway.chargeQris({
-            orderId: sandboxOrderId,
-            grossAmount: Number(amount),
-            method: sandboxMethod,
-            customerDetails,
-            itemDetails,
-          });
-        } catch (sandboxErr) {
-          await prisma.payment.delete({ where: { id: payment.id } }).catch(() => {});
-          throw ApiError.badRequest(
-            `Gagal membuat QRIS Midtrans: ${sandboxErr.message || coreErr.message}. `
-            + 'Aktifkan QRIS di MAP Sandbox dan pastikan Server/Client Key benar.',
-          );
-        }
-      } else {
-        await prisma.payment.delete({ where: { id: payment.id } }).catch(() => {});
-        throw ApiError.badRequest(
-          `Gagal membuat QRIS Midtrans: ${coreErr.message}. `
-          + 'Aktifkan QRIS di dashboard.sandbox.midtrans.com dan isi MIDTRANS_SERVER_KEY / MIDTRANS_CLIENT_KEY.',
-        );
-      }
+} catch (coreErr) {
+      await prisma.payment.delete({ where: { id: payment.id } }).catch(() => {});
+      // Di mode Production, jangan fallback ke sandbox dan jangan menampilkan pesan
+      // teknikal mentah ke pengguna. Terjemahkan status 402/401/403/404/409/500/503
+      // menjadi pesan yang jelas dan kontekstual.
+      const isProd = keys.isProduction === true;
+      const friendly = isProd
+        ? (coreErr.message || 'Gagal membuat QRIS Midtrans.')
+        : `Gagal membuat QRIS Midtrans: ${coreErr.message}`;
+      logger.error('Gagal membuat QRIS Midtrans', {
+        orderId,
+        paymentId: payment.id,
+        isProduction: isProd,
+        merchantId: env.midtrans.merchantId || null,
+        err: coreErr.message,
+      });
+      throw ApiError.badRequest(
+        isProd
+          ? 'QRIS belum tersedia pada merchant Midtrans yang digunakan. Silakan hubungi administrator atau aktifkan metode pembayaran QRIS pada akun Midtrans.'
+          : friendly,
+      );
     }
   }
 

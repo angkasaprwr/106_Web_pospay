@@ -1,13 +1,30 @@
 const { z } = require('zod');
 
+// ============================================================
+//  Batas nominal tagihan (mencegah human error, mis. salah ketik nol)
+//  - Minimal Rp1
+//  - Maksimal Rp200.000
+//  Berlaku untuk Create, Bulk, dan Update tagihan.
+// ============================================================
+const MAX_BILL_AMOUNT = 200000;
+const MIN_BILL_AMOUNT = 1;
+
+const amountError = 'Nominal tagihan tidak boleh melebihi Rp200.000 dan minimal Rp1 (bilangan bulat).';
+
+const amountField = z.coerce
+  .number()
+  .int('Nominal harus bilangan bulat')
+  .min(MIN_BILL_AMOUNT, 'Nominal minimal Rp1')
+  .max(MAX_BILL_AMOUNT, amountError);
+
 const createBillSchema = z.object({
   studentId: z.string().min(1, 'Siswa wajib dipilih'),
   feeTypeId: z.string().min(1, 'Jenis tagihan wajib dipilih'),
   academicYearId: z.string().optional().or(z.literal('')),
   period: z.string().optional(),
   description: z.string().optional(),
-  amount: z.coerce.number().nonnegative('Nominal tidak valid'),
-  discount: z.coerce.number().nonnegative().optional().default(0),
+  amount: amountField,
+  discount: z.coerce.number().int().nonnegative().optional().default(0),
   dueDate: z.coerce.date().optional(),
 });
 
@@ -17,15 +34,15 @@ const bulkBillSchema = z.object({
   classId: z.string().optional().or(z.literal('')),
   period: z.string().optional(),
   description: z.string().optional(),
-  amount: z.coerce.number().nonnegative(),
+  amount: amountField,
   dueDate: z.coerce.date().optional(),
   target: z.enum(['ALL', 'CLASS']).default('ALL'),
 });
 
 const updateBillSchema = z.object({
   description: z.string().optional(),
-  amount: z.coerce.number().nonnegative().optional(),
-  discount: z.coerce.number().nonnegative().optional(),
+  amount: amountField.optional(),
+  discount: z.coerce.number().int().nonnegative().optional(),
   dueDate: z.coerce.date().optional(),
   period: z.string().optional(),
 });

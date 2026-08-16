@@ -33,6 +33,47 @@ const QRIS_INTEROP_CHANNELS = [
 const QRIS_EXPIRY_HOURS = 24;
 
 /**
+ * Ubah error Midtrans menjadi pesan yang jelas, kontekstual terhadap environment,
+ * dan tidak membocorkan Server Key.
+ * @param {string} statusCode - HTTP status code dari Midtrans (402, 401, 403, ...)
+ * @param {string} statusMessage - status_message dari Midtrans
+ * @param {boolean} isProduction - apakah sedang mode Production
+ */
+function midtransErrorMessage(statusCode, statusMessage, isProduction) {
+  const code = String(statusCode || '');
+  const msg = String(statusMessage || '');
+  const envLabel = isProduction ? 'Production' : 'Sandbox';
+  const lower = `${code} ${msg}`.toLowerCase();
+
+  if (code === '402' || lower.includes('payment channel is not activated') || lower.includes('channel is not activated')) {
+    return `QRIS belum aktif pada merchant Midtrans (${envLabel}). Silakan aktifkan metode pembayaran QRIS/GoPay/ShopeePay pada dashboard Midtrans (${envLabel}) melalui Menu Settings → Payment, lalu buat QR ulang.`;
+  }
+
+  if (code === '401' || lower.includes('unauthorized') || lower.includes('unknown merchant') || lower.includes('access denied')) {
+    return `Server/Client Key Midtrans tidak valid atau tidak cocok dengan merchant pada environment ${envLabel}. Periksa kembali Server Key dan Client Key di server/.env, pastikan tidak mencampur key Sandbox dengan Production.`;
+  }
+
+  if (code === '403') {
+    return `Akses ditolak Midtrans (${envLabel}). Pastikan merchant telah menyelesaikan aktivasi dan kanal pembayaran disetujui.`;
+  }
+
+  if (code === '404' || lower.includes('not found')) {
+    return `Transaksi tidak ditemukan pada Midtrans (${envLabel}). Periksa kembali Order ID dan status merchant.`;
+  }
+
+  if (code === '409' || lower.includes('duplicate') || lower.includes('already exist')) {
+    return `Order ID sudah pernah dipakai pada Midtrans (${envLabel}). Gunakan Order ID baru untuk transaksi ini.`;
+  }
+
+  if (code === '500' || code === '503' || lower.includes('internal server error') || lower.includes('service unavailable')) {
+    return `Layanan Midtrans (${envLabel}) sedang mengalami gangguan (${code}). Silakan coba beberapa saat lagi.`;
+  }
+
+  // Fallback: tampilkan pesan asli tanpa membocorkan key
+  return msg || `Layanan Midtrans (${envLabel}) menolak transaksi (${code || 'error'}).`;
+}
+
+/**
  * Resolve keys: environment ditentukan MIDTRANS_IS_PRODUCTION, bukan prefix key.
  * Dashboard Sandbox boleh menampilkan Mid-server- / Mid-client-.
  */
@@ -412,10 +453,16 @@ async function chargeQris({ orderId, grossAmount, method, customerDetails, itemD
     actions: response.actions,
   }, null, 2));
 
-  if (String(response.status_code || '').startsWith('4') || String(response.status_code || '').startsWith('5')) {
-    throw ApiError.badRequest(
-      `Midtrans menolak charge QRIS (${response.status_code}): ${response.status_message || 'error'}`,
-    );
+if (String(response.status_code || '').startsWith('4') || String(response.status_code || '').startsWith('5')) {
+    const friendly = midtransErrorMessage(response.status_code, response.status_message, keys.isProduction);
+    logger.error('Midtrans charge QRIS rejected', {
+      orderId,
+      statusCode: response.status_code,
+      statusMessage: response.status_message,
+      isProduction: keys.isProduction,
+      merchantId: env.midtrans.merchantId || null,
+    });
+    throw ApiError.badRequest(friendly);
   }
   const extracted = extractQrisData(response);
   if (!extracted.qrString) {

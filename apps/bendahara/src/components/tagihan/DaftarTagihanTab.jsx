@@ -15,6 +15,43 @@ import {
 import FeeTypeManagementSection from '../../pages/FeeTypeManagementSection';
 import { deleteOnce } from '../../lib/deleteOnce';
 
+// ============================================================
+//  Batas nominal tagihan (mencegah human error, mis. salah ketik nol)
+//  - Minimal Rp1
+//  - Maksimal Rp200.000
+// ============================================================
+const MAX_BILL_AMOUNT = 200000;
+const MIN_BILL_AMOUNT = 1;
+
+/** Ambil hanya karakter angka dari input, buang format Rupiah (Rp, titik, koma). */
+function billAmountDigits(value) {
+  return String(value ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+}
+
+/** Format angka menjadi tampilan Rupiah Indonesia (contoh: 150000 -> "150.000"). */
+function formatBillAmountInput(value) {
+  const digits = billAmountDigits(value);
+  if (!digits) return '';
+  return Number(digits).toLocaleString('id-ID');
+}
+
+/** Validasi real-time nominal tagihan: wajib bilangan bulat antara Rp1 dan Rp200.000. */
+function validateBillAmount(raw) {
+  const digits = billAmountDigits(raw);
+  if (!digits) return { valid: false, error: 'Nominal wajib diisi' };
+  const num = Number(digits);
+  if (!Number.isInteger(num)) {
+    return { valid: false, error: 'Nominal harus berupa bilangan bulat' };
+  }
+  if (num < MIN_BILL_AMOUNT) {
+    return { valid: false, error: `Nominal minimal Rp${MIN_BILL_AMOUNT.toLocaleString('id-ID')}.` };
+  }
+  if (num > MAX_BILL_AMOUNT) {
+    return { valid: false, error: 'Nominal tagihan tidak boleh melebihi Rp200.000.' };
+  }
+  return { valid: true, error: '' };
+}
+
 export default function DaftarTagihanTab({ onStatsChange }) {
   const toast = useToast();
   const [items, setItems] = useState([]);
@@ -38,8 +75,20 @@ export default function DaftarTagihanTab({ onStatsChange }) {
   const [single, setSingle] = useState({ studentId: '', feeTypeId: '', amount: '', dueDate: '', period: '', description: '', academicYearId: '' });
   const [bulk, setBulk] = useState({ feeTypeId: '', amount: '', dueDate: '', period: '', target: 'ALL', classId: '', academicYearId: '', description: '' });
   const [editForm, setEditForm] = useState({ description: '', amount: '', dueDate: '', period: '' });
+  const [amountError, setAmountError] = useState({ single: '', bulk: '', edit: '' });
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(null);
+
+  // Helper: ubah nominal dengan format Rupiah + validasi real-time untuk form tertentu.
+  const handleAmountChange = (key, raw, setter, current) => {
+    const { valid, error } = validateBillAmount(raw);
+    setAmountError((prev) => ({ ...prev, [key]: valid ? '' : error }));
+    setter({ ...current, amount: billAmountDigits(raw) });
+  };
+
+  const amountValid = (key, raw) => {
+    return !amountError[key] && validateBillAmount(raw).valid;
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -86,6 +135,10 @@ export default function DaftarTagihanTab({ onStatsChange }) {
 
   const saveSingle = async (e) => {
     e.preventDefault();
+    if (!amountValid('single', single.amount)) {
+      toast.error(amountError.single || 'Nominal wajib diisi');
+      return;
+    }
     setSaving(true);
     try {
       await api.post('/bills', single);
@@ -102,6 +155,10 @@ export default function DaftarTagihanTab({ onStatsChange }) {
 
   const saveBulk = async (e) => {
     e.preventDefault();
+    if (!amountValid('bulk', bulk.amount)) {
+      toast.error(amountError.bulk || 'Nominal wajib diisi');
+      return;
+    }
     setSaving(true);
     try {
       const { data } = await api.post('/bills/bulk', bulk);
@@ -118,6 +175,10 @@ export default function DaftarTagihanTab({ onStatsChange }) {
 
   const saveEdit = async (e) => {
     e.preventDefault();
+    if (!amountValid('edit', editForm.amount)) {
+      toast.error(amountError.edit || 'Nominal wajib diisi');
+      return;
+    }
     setSaving(true);
     try {
       await api.patch(`/bills/${modal.data.id}`, editForm);
@@ -156,6 +217,7 @@ export default function DaftarTagihanTab({ onStatsChange }) {
       dueDate: b.dueDate ? b.dueDate.slice(0, 10) : '',
       period: b.period || '',
     });
+    setAmountError((prev) => ({ ...prev, edit: '' }));
     setModal({ mode: 'edit', data: b });
   };
 
@@ -313,7 +375,7 @@ export default function DaftarTagihanTab({ onStatsChange }) {
           <>
             <button type="button" className="btn-secondary" onClick={() => setModal({ mode: 'bulk' })}>Tagihan Massal</button>
             <button type="button" className="btn-secondary" onClick={() => setModal(null)}>Batal</button>
-            <button type="button" className="btn-primary" onClick={saveSingle} disabled={saving}>{saving ? <Spinner size={16} className="text-white" /> : 'Simpan'}</button>
+            <button type="button" className="btn-primary" onClick={saveSingle} disabled={saving || !amountValid('single', single.amount)}>{saving ? <Spinner size={16} className="text-white" /> : 'Simpan'}</button>
           </>
         }
       >
@@ -331,7 +393,24 @@ export default function DaftarTagihanTab({ onStatsChange }) {
             </select>
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Nominal" required><input type="number" className="input" value={single.amount} onChange={(e) => setSingle({ ...single, amount: e.target.value })} required /></Field>
+            <Field label="Nominal" required error={amountError.single}>
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">Rp</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  min="1"
+                  max="200000"
+                  maxLength={10}
+                  className={`input pl-9 ${amountError.single ? 'border-red-400 focus:border-red-500 focus:ring-red-100' : ''}`}
+                  value={formatBillAmountInput(single.amount)}
+                  onChange={(e) => handleAmountChange('single', e.target.value, setSingle, single)}
+                  placeholder="1 - 200.000"
+                  required
+                  aria-invalid={!!amountError.single}
+                />
+              </div>
+            </Field>
             <Field label="Jatuh Tempo"><input type="date" className="input" value={single.dueDate} onChange={(e) => setSingle({ ...single, dueDate: e.target.value })} /></Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -341,7 +420,7 @@ export default function DaftarTagihanTab({ onStatsChange }) {
         </form>
       </Modal>
 
-      <Modal open={modal?.mode === 'bulk'} onClose={() => setModal(null)} title="Tagihan Massal" footer={<><button type="button" className="btn-secondary" onClick={() => setModal(null)}>Batal</button><button type="button" className="btn-primary" onClick={saveBulk} disabled={saving}>{saving ? <Spinner size={16} className="text-white" /> : 'Buat'}</button></>}>
+      <Modal open={modal?.mode === 'bulk'} onClose={() => setModal(null)} title="Tagihan Massal" footer={<><button type="button" className="btn-secondary" onClick={() => setModal(null)}>Batal</button><button type="button" className="btn-primary" onClick={saveBulk} disabled={saving || !amountValid('bulk', bulk.amount)}>{saving ? <Spinner size={16} className="text-white" /> : 'Buat'}</button></>}>
         <form onSubmit={saveBulk} className="space-y-4">
           <Field label="Jenis Tagihan" required>
             <select className="input" value={bulk.feeTypeId} onChange={(e) => onFeeChange(e.target.value, setBulk, bulk)} required>
@@ -364,7 +443,24 @@ export default function DaftarTagihanTab({ onStatsChange }) {
             </Field>
           )}
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Nominal" required><input type="number" className="input" value={bulk.amount} onChange={(e) => setBulk({ ...bulk, amount: e.target.value })} required /></Field>
+            <Field label="Nominal" required error={amountError.bulk}>
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">Rp</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  min="1"
+                  max="200000"
+                  maxLength={10}
+                  className={`input pl-9 ${amountError.bulk ? 'border-red-400 focus:border-red-500 focus:ring-red-100' : ''}`}
+                  value={formatBillAmountInput(bulk.amount)}
+                  onChange={(e) => handleAmountChange('bulk', e.target.value, setBulk, bulk)}
+                  placeholder="1 - 200.000"
+                  required
+                  aria-invalid={!!amountError.bulk}
+                />
+              </div>
+            </Field>
             <Field label="Jatuh Tempo"><input type="date" className="input" value={bulk.dueDate} onChange={(e) => setBulk({ ...bulk, dueDate: e.target.value })} /></Field>
           </div>
           <Field label="Periode"><input className="input" value={bulk.period} onChange={(e) => setBulk({ ...bulk, period: e.target.value })} /></Field>
@@ -372,11 +468,28 @@ export default function DaftarTagihanTab({ onStatsChange }) {
         </form>
       </Modal>
 
-      <Modal open={modal?.mode === 'edit'} onClose={() => setModal(null)} title="Edit Tagihan" footer={<><button type="button" className="btn-secondary" onClick={() => setModal(null)}>Batal</button><button type="button" className="btn-primary" onClick={saveEdit} disabled={saving}>{saving ? <Spinner size={16} className="text-white" /> : 'Simpan'}</button></>}>
+      <Modal open={modal?.mode === 'edit'} onClose={() => setModal(null)} title="Edit Tagihan" footer={<><button type="button" className="btn-secondary" onClick={() => setModal(null)}>Batal</button><button type="button" className="btn-primary" onClick={saveEdit} disabled={saving || !amountValid('edit', editForm.amount)}>{saving ? <Spinner size={16} className="text-white" /> : 'Simpan'}</button></>}>
         <form onSubmit={saveEdit} className="space-y-4">
           <Field label="Nama Tagihan"><input className="input" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} /></Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Nominal" required><input type="number" className="input" value={editForm.amount} onChange={(e) => setEditForm({ ...editForm, amount: e.target.value })} required /></Field>
+            <Field label="Nominal" required error={amountError.edit}>
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">Rp</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  min="1"
+                  max="200000"
+                  maxLength={10}
+                  className={`input pl-9 ${amountError.edit ? 'border-red-400 focus:border-red-500 focus:ring-red-100' : ''}`}
+                  value={formatBillAmountInput(editForm.amount)}
+                  onChange={(e) => handleAmountChange('edit', e.target.value, setEditForm, editForm)}
+                  placeholder="1 - 200.000"
+                  required
+                  aria-invalid={!!amountError.edit}
+                />
+              </div>
+            </Field>
             <Field label="Jatuh Tempo"><input type="date" className="input" value={editForm.dueDate} onChange={(e) => setEditForm({ ...editForm, dueDate: e.target.value })} /></Field>
           </div>
           <Field label="Periode"><input className="input" value={editForm.period} onChange={(e) => setEditForm({ ...editForm, period: e.target.value })} /></Field>

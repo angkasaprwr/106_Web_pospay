@@ -8,6 +8,20 @@ const { notifyUser } = require('../notifications/notification.service');
 const { formatIDR } = require('../../utils/money');
 const { emitBillCreated, emitCatalogChanged } = require('../../services/socket.service');
 
+// ============================================================
+//  Batas nominal tagihan (defense-in-depth, tetap dijaga bila
+//  validasi DTO dilewati/manipulasi request API).
+// ============================================================
+const MAX_BILL_AMOUNT = 200000;
+const MIN_BILL_AMOUNT = 1;
+
+function assertValidBillAmount(value) {
+  const amount = Number(value);
+  if (!Number.isInteger(amount) || amount < MIN_BILL_AMOUNT || amount > MAX_BILL_AMOUNT) {
+    throw ApiError.badRequest('Nominal tagihan tidak boleh melebihi Rp200.000 dan minimal Rp1 (bilangan bulat).');
+  }
+}
+
 async function list(query) {
   return billRepository.list(query);
 }
@@ -19,6 +33,7 @@ async function getById(id) {
 }
 
 async function create(input, actorId, req) {
+  assertValidBillAmount(input.amount);
   const data = {
     invoiceNo: generateInvoiceNo(),
     studentId: input.studentId,
@@ -57,6 +72,7 @@ async function create(input, actorId, req) {
 }
 
 async function bulkCreate(input, actorId, req) {
+  assertValidBillAmount(input.amount);
   const studentWhere = { status: 'ACTIVE' };
   if (input.target === 'CLASS') {
     if (!input.classId) throw ApiError.badRequest('Kelas wajib dipilih');
@@ -88,6 +104,7 @@ async function bulkCreate(input, actorId, req) {
 
 async function update(id, input, actorId, req) {
   const bill = await getById(id);
+  if (input.amount !== undefined) assertValidBillAmount(input.amount);
   const merged = {
     amount: input.amount ?? bill.amount,
     discount: input.discount ?? bill.discount,

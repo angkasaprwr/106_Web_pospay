@@ -123,17 +123,55 @@ async function retrieve(query, { qaLimit = 4, docLimit = 3 } = {}) {
   return { qas: rankedQa, docs: rankedDocs };
 }
 
-/** Best single Q&A answer for fallback mode (no LLM). */
+/** Levenshtein distance (ringan) untuk toleransi typo pada kata pendek. */
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i += 1) dp[i][0] = i;
+  for (let j = 0; j <= n; j += 1) dp[0][j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+}
+
+/** Cek apakah dua token "mirip" (termasuk typo ringan) — untuk kata pendek cukup jika ≤ 1 edit. */
+function tokensSimilar(a, b) {
+  if (a === b) return true;
+  if (a.length <= 3 || b.length <= 3) return false;
+  const dist = levenshtein(a, b);
+  return dist <= Math.max(1, Math.floor(Math.max(a.length, b.length) / 4));
+}
+
+/**
+ * Best single Q&A answer for fallback mode (no LLM).
+ * - Mencocokkan dengan token yang sama (lexical) + toleransi typo ringan.
+ * - Mempertimbangkan proporsi kata yang cocok agar jawaban relevan.
+ */
 async function bestAnswer(query) {
   const tokens = tokenize(query);
+  if (!tokens.length) return null;
   const qas = await prisma.chatbotQA.findMany({ where: { isActive: true } });
   let best = null;
   let bestScore = 0;
   qas.forEach((qa) => {
-    const score = scoreText(tokens, `${qa.question} ${qa.keywords || ''}`);
-    if (score > bestScore) {
+    const haystack = tokenize(`${qa.question} ${qa.keywords || ''}`);
+    let score = 0;
+    tokens.forEach((t) => {
+      if (haystack.some((h) => h === t || tokensSimilar(t, h))) score += 1;
+    });
+    // Bobot proporsi: makin banyak kata pertanyaan yang tercocok, makin relevan.
+    const proportion = score / tokens.length;
+    const combined = proportion * 2 + score;
+    if (combined > bestScore) {
       best = qa;
-      bestScore = score;
+      bestScore = combined;
     }
   });
   return bestScore > 0 ? best : null;
