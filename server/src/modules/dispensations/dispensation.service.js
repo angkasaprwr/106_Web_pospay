@@ -5,6 +5,7 @@ const { computeStatus } = require('../bills/bill.helper');
 const { toNumber } = require('../../utils/money');
 const { recordAudit } = require('../audit/audit.service');
 const { notifyUser } = require('../notifications/notification.service');
+const { emitCatalogChanged, emitNotificationChanged } = require('../../services/socket.service');
 
 async function list(query) {
   return dispensationRepository.list(query);
@@ -62,13 +63,14 @@ async function create(input, { actor, req }) {
 }
 
 async function review(id, input, actor, req) {
+  // Perform an idempotent review: only update when current status is PENDING.
   const dispensation = await prisma.dispensation.findUnique({ where: { id }, include: { bill: true, student: true } });
   if (!dispensation) throw ApiError.notFound('Pengajuan dispensasi tidak ditemukan');
-  if (dispensation.status !== 'PENDING') throw ApiError.badRequest('Pengajuan sudah diproses');
 
   await prisma.$transaction(async (tx) => {
-    await tx.dispensation.update({
-      where: { id },
+    // Try to atomically mark the dispensation as processed only if still PENDING
+    const updated = await tx.dispensation.updateMany({
+      where: { id, status: 'PENDING' },
       data: {
         status: input.status,
         reviewNote: input.reviewNote || null,
@@ -79,6 +81,12 @@ async function review(id, input, actor, req) {
       },
     });
 
+    // If no rows updated, another process already handled this dispensation
+    if (updated.count === 0) {
+      throw ApiError.badRequest('Pengajuan sudah diproses');
+    }
+
+    // If approved and linked to a bill, update the bill within the same transaction
     if (input.status === 'APPROVED' && dispensation.bill) {
       const bill = dispensation.bill;
       const data = {};
@@ -97,8 +105,8 @@ async function review(id, input, actor, req) {
         paidAmount: bill.paidAmount,
         dueDate: data.dueDate ?? bill.dueDate,
       };
-      data.status = computeStatus(merged);
-      await tx.bill.update({ where: { id: bill.id }, data });
+      // Set explicit bill status to DISPENSATION to indicate approved dispensasi
+      await tx.bill.update({ where: { id: bill.id }, data: { ...data, status: 'DISPENSATION' } });
     }
   });
 
@@ -111,6 +119,19 @@ async function review(id, input, actor, req) {
       type: 'DISPENSATION_REVIEWED',
       data: { dispensationId: id, status: input.status },
     });
+    // Emit socket notification event for the student (realtime)
+    try {
+      emitNotificationChanged(dispensation.student.userId, { type: 'DISPENSATION_REVIEWED', dispensationId: id, status: input.status });
+    } catch (err) {
+      /* jangan ganggu alur jika emit gagal */
+    }
+  }
+
+  // Notify frontends (bendahara + siswa) to refresh catalog/state once
+  try {
+    emitCatalogChanged({ reason: 'dispensation_review', dispensationId: id, status: input.status, billId: dispensation.bill?.id || null });
+  } catch (err) {
+    /* ignore socket errors */
   }
 
   return getById(id);

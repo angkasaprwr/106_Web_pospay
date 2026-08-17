@@ -19,6 +19,7 @@ export const BILL_STATUS = {
   PAID: { label: 'Lunas', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' },
   OVERDUE: { label: 'Jatuh Tempo', cls: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300' },
   WAIVED: { label: 'Dibebaskan', cls: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300' },
+  DISPENSATION: { label: 'Dispensasi', cls: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300' },
 };
 
 export const PAYMENT_STATUS = {

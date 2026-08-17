@@ -39,6 +39,7 @@ enum BillStatus {
   PAID
   OVERDUE
   WAIVED
+  DISPENSATION
 }
 
 enum PaymentStatus {

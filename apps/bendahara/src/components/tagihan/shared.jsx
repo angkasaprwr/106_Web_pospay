@@ -86,6 +86,8 @@ export function billDisplayName(bill) {
 }
 
 export function billStatusLabel(status) {
+  // Prefer centralized mapping from `BILL_STATUS` in lib/format
+  if (BILL_STATUS && BILL_STATUS[status]) return BILL_STATUS[status];
   if (status === 'PAID') return { label: 'Lunas', cls: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' };
   if (status === 'WAIVED') return { label: 'Dibebaskan', cls: 'bg-slate-50 text-slate-600 ring-1 ring-slate-200' };
   return { label: 'Aktif', cls: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' };
@@ -109,6 +111,10 @@ export function formatClassLabel(name) {
 export function paymentStatusDisplay(bill, pendingBillIds) {
   if (bill.status === 'PAID') {
     return { label: 'Lunas', cls: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200', key: 'lunas' };
+  }
+  if (bill.status === 'DISPENSATION') {
+    const st = BILL_STATUS?.DISPENSATION || { label: 'Dispensasi', cls: 'bg-blue-100 text-blue-800' };
+    return { label: st.label, cls: st.cls, key: 'dispensation' };
   }
   if (pendingBillIds?.has(bill.id)) {
     return { label: 'Menunggu Verifikasi', cls: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200', key: 'pending' };

@@ -138,7 +138,8 @@ async function paymentReport(query) {
 }
 
 async function arrearsReport(query) {
-  const where = { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] } };
+  // Treat DISPENSATION as a form of arrears (tunggakan) per business rules
+  const where = { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE', 'DISPENSATION'] } };
   if (query.classId) where.student = { classId: query.classId };
   if (query.feeTypeId) where.feeTypeId = query.feeTypeId;
   const dateFilter = resolveReportDateFilter(query);
